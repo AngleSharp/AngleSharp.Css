@@ -24,7 +24,7 @@ namespace AngleSharp.Css.Dom
         internal CssImportRule(ICssStyleSheet owner)
             : base(owner, CssRuleType.Import)
         {
-            _media = new MediaList(owner.Context);
+            _media = new MediaList(owner.Context, this);
         }
 
         #endregion

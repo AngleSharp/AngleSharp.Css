@@ -37,7 +37,10 @@ namespace AngleSharp.Css.Values
         /// Marks the registrations of all documents as outdated, e.g., as a rule that may hold
         /// a @property rule (but not a style rule) was inserted.
         /// </summary>
-        public static void Invalidate() => Interlocked.Increment(ref _version);
+        public static void Invalidate()
+        {
+            Interlocked.Increment(ref _version);
+        }
 
         /// <summary>
         /// Gets the registrations in effect for the document, which are only collected again

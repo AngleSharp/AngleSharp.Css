@@ -53,6 +53,7 @@ namespace AngleSharp.Css.Dom
 
         public Boolean SetConditionText(String value, Boolean throwOnError)
         {
+            CssStyleVersion.Advance(this);
             var factory = Owner.Context.GetService<IDocumentFunctionFactory>();
             var conditions = DocumentFunctionParser.Parse(value, factory);
             _conditions.Clear();

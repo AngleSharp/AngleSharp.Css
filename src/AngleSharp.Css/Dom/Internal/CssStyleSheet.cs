@@ -28,6 +28,7 @@ namespace AngleSharp.Css.Dom
         private ICssStyleSheet _parent;
         private ICssRule _owner;
         private IElement _element;
+        private Int64 _version;
 
         #endregion
 
@@ -37,8 +38,8 @@ namespace AngleSharp.Css.Dom
         {
             _context = context;
             _source = source;
-            _media = new MediaList(context);
-            _rules = new CssRuleList();
+            _media = new MediaList(context, this);
+            _rules = new CssRuleList(this);
         }
 
         /// <summary>
@@ -72,6 +73,11 @@ namespace AngleSharp.Css.Dom
         #endregion
 
         #region Properties
+
+        /// <summary>
+        /// Gets the version of the sheet (see CssStyleVersion).
+        /// </summary>
+        internal Int64 Version => System.Threading.Interlocked.Read(ref _version);
 
         /// <summary>
         /// Gets the MIME type of the stylesheet.
@@ -145,6 +151,8 @@ namespace AngleSharp.Css.Dom
         #endregion
 
         #region Methods
+
+        internal void AdvanceVersion() => System.Threading.Interlocked.Increment(ref _version);
 
         /// <summary>
         /// Writes the stylesheet using the specified formatter.

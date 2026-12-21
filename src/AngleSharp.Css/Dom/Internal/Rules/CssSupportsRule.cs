@@ -44,6 +44,7 @@ namespace AngleSharp.Css.Dom
 
         public Boolean SetConditionText(String value, Boolean throwOnError)
         {
+            CssStyleVersion.Advance(this);
             var context = Owner?.Context;
             var condition = ConditionParser.Parse(value, context);
             

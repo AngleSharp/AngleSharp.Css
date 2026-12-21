@@ -1,8 +1,10 @@
 <Project>
   <PropertyGroup>
-    <Description>Extends the CSSOM from the core AngleSharp library.</Description>
     <Product>AngleSharp.Css</Product>
-    <Version>1.6.0</Version>
+    <Description>Extends the CSSOM from the core AngleSharp library.</Description>
+    <Authors>AngleSharp</Authors>
+    <Copyright>Copyright 2013-2027, AngleSharp.</Copyright>
+    <Version>1.6.1</Version>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <SignAssembly>true</SignAssembly>

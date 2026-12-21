@@ -53,7 +53,7 @@ namespace AngleSharp.Css.Dom
             // Seems to be run from a context with CSS
             if (parser != null)
             {
-                var style = new CssStyleDeclaration(context);
+                var style = new CssStyleDeclaration(context) { Host = element };
                 style.Update(source ?? element.GetAttribute(AttributeNames.Style));
                 style.Changed += value => element.SetAttribute(AttributeNames.Style, value);
                 return style;

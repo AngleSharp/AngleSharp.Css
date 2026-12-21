@@ -29,6 +29,8 @@ namespace AngleSharp.Css.Dom
         private Boolean _reportsInitialValues;
         private Func<String, String> _usedValues;
         private ICssRule _parent;
+        // the element of an inline style
+        private IElement _host;
         private Boolean _updating;
 
         // The declarations inherited from the parent are not copied, but looked up in
@@ -192,6 +194,7 @@ namespace AngleSharp.Css.Dom
 
             if (!_updating)
             {
+                OnModified(raisesChanged: true);
                 EnsureWritable();
                 _inherited = null;
                 _forced = null;
@@ -207,6 +210,11 @@ namespace AngleSharp.Css.Dom
                     {
                         _declarations.AddRange(decl);
                         RebuildIndex();
+
+                        foreach (var property in _declarations)
+                        {
+                            Adopt(property);
+                        }
                     }
                 }
             }
@@ -354,6 +362,7 @@ namespace AngleSharp.Css.Dom
             {
                 var value = GetPropertyValue(propertyName);
                 RemovePropertyByName(propertyName);
+                OnModified(raisesChanged: true);
                 RaiseChanged();
                 return value;
             }
@@ -489,11 +498,18 @@ namespace AngleSharp.Css.Dom
                 {
                     var property = GetProperty(mapping);
 
-                    if (property != null)
+                    if (property is CssProperty declared)
+                    {
+                        declared.InitImportant(important);
+                    }
+                    else if (property != null)
                     {
                         property.IsImportant = important;
                     }
                 }
+
+                // does not change the style attribute
+                OnModified(raisesChanged: false);
             }
         }
 
@@ -515,13 +531,30 @@ namespace AngleSharp.Css.Dom
 
                     if (property is not null)
                     {
-                        property.Value = propertyValue;
+                        // a new declaration, which is not in use yet
+                        if (property is CssProperty created)
+                        {
+                            created.InitValue(propertyValue);
+                        }
+                        else
+                        {
+                            property.Value = propertyValue;
+                        }
 
                         if (property.RawValue is not null)
                         {
-                            property.IsImportant = priority is not null;
+                            if (property is CssProperty fresh)
+                            {
+                                fresh.InitImportant(priority is not null);
+                            }
+                            else
+                            {
+                                property.IsImportant = priority is not null;
+                            }
+
                             Materialize();
                             SetProperty(property);
+                            OnModified(raisesChanged: true);
                             RaiseChanged();
                         }
                     }
@@ -544,12 +577,15 @@ namespace AngleSharp.Css.Dom
 
             Materialize();
             SetProperty(property);
+            OnModified(raisesChanged: true);
             RaiseChanged();
         }
 
         public void AddProperty(ICssProperty declaration)
         {
+            OnModified(raisesChanged: false);
             EnsureWritable();
+            Adopt(declaration);
             _declarations.Add(declaration);
             Indexed(declaration.Name, _declarations.Count - 1);
         }
@@ -567,6 +603,7 @@ namespace AngleSharp.Css.Dom
 
             if (index >= 0)
             {
+                OnModified(raisesChanged: false);
                 EnsureWritable();
                 _declarations.RemoveAt(index);
                 RebuildIndex();
@@ -631,7 +668,9 @@ namespace AngleSharp.Css.Dom
         /// </summary>
         internal void ReplaceDeclaration(ICssProperty declaration)
         {
+            OnModified(raisesChanged: false);
             EnsureWritable();
+            Adopt(declaration);
             var index = IndexOf(declaration.Name, _declarations.Count);
 
             if (index >= 0)
@@ -725,6 +764,12 @@ namespace AngleSharp.Css.Dom
                 _inherited = style._inherited;
             }
         }
+
+        /// <summary>
+        /// Gets if the other declarations inherit the same declarations as these do (see
+        /// InheritFrom), i.e., they can only differ in their local declarations.
+        /// </summary>
+        internal Boolean InheritsLike(CssStyleDeclaration other) => ReferenceEquals(_inherited, other._inherited);
 
         // IsInherited also holds for an explicit `initial` on an inherited property,
         // which must still resolve to the initial value rather than the parent's.
@@ -1099,6 +1144,8 @@ namespace AngleSharp.Css.Dom
                 return;
             }
 
+            OnModified(raisesChanged: false);
+
             Materialize();
             EnsureWritable();
 
@@ -1130,6 +1177,7 @@ namespace AngleSharp.Css.Dom
 
                 if (!skip)
                 {
+                    Adopt(newdecl);
                     _declarations.Add(newdecl);
                 }
             }
@@ -1222,11 +1270,13 @@ namespace AngleSharp.Css.Dom
                         return;
                     }
 
+                    Adopt(property);
                     _declarations[index] = property;
                     return;
                 }
             }
 
+            Adopt(property);
             _declarations.Add(property);
             Indexed(property.Name, _declarations.Count - 1);
         }
@@ -1366,6 +1416,47 @@ namespace AngleSharp.Css.Dom
             }
 
             return created;
+        }
+
+        /// <summary>
+        /// Gets or sets the element whose inline style this is.
+        /// </summary>
+        internal IElement Host
+        {
+            get => _host;
+            set => _host = value;
+        }
+
+        /// <summary>
+        /// Outdates the styles computed with this declaration (see CssStyleVersion) as one of
+        /// its properties changed.
+        /// </summary>
+        internal void OnPropertyModified() => OnModified(raisesChanged: false);
+
+        /// <summary>
+        /// Outdates the styles computed so far (see CssStyleVersion) if they may have used
+        /// this declaration: the ones with the sheet of a rule, or the ones of the document of
+        /// an inline style changed without its style attribute changing, which would announce
+        /// it instead. The declarations of the cascade and of computed styles have neither.
+        /// </summary>
+        private void OnModified(Boolean raisesChanged)
+        {
+            if (_parent is not null)
+            {
+                CssStyleVersion.Advance(_parent);
+            }
+            else if (!raisesChanged && _host is not null)
+            {
+                CssStyleVersion.Advance(_host.Owner);
+            }
+        }
+
+        private void Adopt(ICssProperty property)
+        {
+            if ((_parent is not null || _host is not null) && property is CssProperty css)
+            {
+                css.Adopt(this);
+            }
         }
 
         private void RaiseChanged()

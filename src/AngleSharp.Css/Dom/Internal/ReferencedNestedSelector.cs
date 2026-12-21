@@ -15,6 +15,11 @@ namespace AngleSharp.Css.Dom
 
         public String Text => "&";
 
+        /// <summary>
+        /// Gets the selector of the rule the reference is nested in.
+        /// </summary>
+        public ISelector Referenced => _referenced;
+
         public Priority Specificity => _referenced.Specificity;
 
         public void Accept(ISelectorVisitor visitor)

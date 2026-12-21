@@ -61,6 +61,7 @@ namespace AngleSharp.Css.Dom
 
         public Boolean SetConditionText(String value, Boolean throwOnError)
         {
+            CssStyleVersion.Advance(this);
             if (!TryParseCondition(value, out var name, out var query))
             {
                 if (throwOnError)

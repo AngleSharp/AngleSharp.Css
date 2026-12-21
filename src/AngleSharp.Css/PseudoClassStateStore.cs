@@ -1,6 +1,7 @@
 #nullable enable
 namespace AngleSharp.Css
 {
+    using AngleSharp.Css.Dom;
     using AngleSharp.Dom;
     using System;
     using System.Collections.Generic;
@@ -26,6 +27,7 @@ namespace AngleSharp.Css
         public static void Set(IElement element, String pseudoClass, Boolean value)
         {
             _anyForced = true;
+            Changed(element, pseudoClass);
             _states.GetValue(element, _ => new Dictionary<String, Boolean>(StringComparer.OrdinalIgnoreCase))[pseudoClass] = value;
         }
 
@@ -45,9 +47,26 @@ namespace AngleSharp.Css
             if (_states.TryGetValue(element, out var state))
             {
                 state.Remove(pseudoClass);
+                Changed(element, pseudoClass);
             }
         }
 
-        public static void Clear(IElement element) => _states.Remove(element);
+        public static void Clear(IElement element)
+        {
+            if (_states.Remove(element))
+            {
+                CssStyleVersion.Advance(element.Owner);
+            }
+        }
+
+        // the rules depending on other states (e.g. :hover) are matched again for every render
+        // anyway (see StyleDependencies), the ones depending on the DOM only are not
+        private static void Changed(IElement element, String pseudoClass)
+        {
+            if (StyleDependencies.IsFollowed(pseudoClass))
+            {
+                CssStyleVersion.Advance(element.Owner);
+            }
+        }
     }
 }

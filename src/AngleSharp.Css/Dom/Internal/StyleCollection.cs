@@ -177,6 +177,26 @@ namespace AngleSharp.Css.Dom
             return true;
         }
 
+        /// <summary>
+        /// Gets the sum of the versions of the style sheets in effect (see CssStyleVersion),
+        /// which only moves on as long as these are the same (see HasSameRules).
+        /// </summary>
+        internal Int64 GetSheetVersions()
+        {
+            GetRules();
+            var version = 0L;
+
+            foreach (var item in _signature!)
+            {
+                if (item is ICssStyleSheet sheet)
+                {
+                    version += CssStyleVersion.Of(sheet);
+                }
+            }
+
+            return version;
+        }
+
         private List<ICssStyleRule> CollectRules()
         {
             var rules = new List<ICssStyleRule>();

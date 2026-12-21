@@ -14,14 +14,24 @@ namespace AngleSharp.Css.Dom
         #region Fields
 
         private readonly List<ICssRule> _rules;
+        // what the list belongs to (see CssStyleVersion): a sheet or a rule
+        private readonly ICssStyleSheet? _sheet;
+        private readonly ICssRule? _rule;
 
         #endregion
 
         #region ctor
 
-        internal CssRuleList()
+        internal CssRuleList(ICssStyleSheet sheet)
         {
             _rules = new List<ICssRule>();
+            _sheet = sheet;
+        }
+
+        internal CssRuleList(ICssRule rule)
+        {
+            _rules = new List<ICssRule>();
+            _rule = rule;
         }
 
         #endregion
@@ -75,6 +85,7 @@ namespace AngleSharp.Css.Dom
         public void Clear()
         {
             _rules.Clear();
+            Advance();
             CssPropertyRegistryCache.Invalidate();
         }
 
@@ -151,6 +162,7 @@ namespace AngleSharp.Css.Dom
 
             var oldLength = _rules.Count;
             _rules.AddRange(rules);
+            Advance();
             CssPropertyRegistryCache.Invalidate();
         }
 
@@ -158,8 +170,23 @@ namespace AngleSharp.Css.Dom
         /// Marks the registered custom properties as outdated, unless the rule cannot hold
         /// a @property rule, i.e., is a style rule (whose nested rules are not registered).
         /// </summary>
-        private static void Invalidate(ICssRule rule)
+        private void Advance()
         {
+            if (_sheet is not null)
+            {
+                CssStyleVersion.Advance(_sheet);
+            }
+            else
+            {
+                CssStyleVersion.Advance(_rule);
+            }
+        }
+
+        private void Invalidate(ICssRule rule)
+        {
+            // e.g. a rule nested in a style rule, which the signature of a collection misses
+            Advance();
+
             if (rule is not ICssStyleRule)
             {
                 CssPropertyRegistryCache.Invalidate();

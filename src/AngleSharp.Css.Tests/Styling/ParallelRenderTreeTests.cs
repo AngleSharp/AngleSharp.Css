@@ -39,17 +39,27 @@ namespace AngleSharp.Css.Tests.Styling
             var document = CssConstructionFunctions.ParseDocument(html.ToString());
             Assert.Greater(document.All.Length, 300);
 
-            var parallel = Describe(document);
-
-            AppContext.SetSwitch(RenderTreeBuilder.DisableParallelismSwitch, true);
+            // the second render would keep the styles of the first one otherwise
+            AppContext.SetSwitch(RenderStyleCache.DisableSwitch, true);
 
             try
             {
-                Assert.AreEqual(Describe(document), parallel);
+                var parallel = Describe(document);
+
+                AppContext.SetSwitch(RenderTreeBuilder.DisableParallelismSwitch, true);
+
+                try
+                {
+                    Assert.AreEqual(Describe(document), parallel);
+                }
+                finally
+                {
+                    AppContext.SetSwitch(RenderTreeBuilder.DisableParallelismSwitch, false);
+                }
             }
             finally
             {
-                AppContext.SetSwitch(RenderTreeBuilder.DisableParallelismSwitch, false);
+                AppContext.SetSwitch(RenderStyleCache.DisableSwitch, false);
             }
         }
 
