@@ -1,6 +1,6 @@
 # 1.6.1
 
-Released on tbd.
+Released on Monday, December 21 2026.
 
 - Improved parsing performance when styles update
 - Added `GetHost` extension for pseudo elements
