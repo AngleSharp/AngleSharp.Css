@@ -2,6 +2,7 @@
 
 Released on tbd.
 
+- Improved parsing performance when styles update
 - Added `GetHost` extension for pseudo elements
 
 # 1.6.0

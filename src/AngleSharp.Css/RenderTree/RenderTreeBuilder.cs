@@ -31,8 +31,10 @@ namespace AngleSharp.Css.RenderTree
         private readonly List<ICssStyleSheet> _defaultSheets;
         private readonly Dictionary<IElement, ICssStyleDeclaration> _cascadedStyles = new();
         private readonly Dictionary<IElement, ElementRenderNode> _renderedNodes = new();
+        // the styles of the last complete render, which unchanged elements keep
+        private readonly RenderStyleCache _styleCache;
         // the explicit styles computed up front for RenderDocument (see ComputeExplicitStyles)
-        private Dictionary<IElement, ICssStyleDeclaration>? _explicitStyles;
+        private Dictionary<IElement, ExplicitStyle>? _explicitStyles;
         private StyleCollection? _explicitStylesCollection;
 
         private RenderTreeBuilder(IWindow window)
@@ -42,36 +44,65 @@ namespace AngleSharp.Css.RenderTree
             _context = ctx;
             _defaultSheets = defaultStyleSheetProvider.Select(m => m.Default).ToList();
             _window = window;
+            _styleCache = new RenderStyleCache(window.Document);
         }
+
+        /// <summary>
+        /// Gets how many explicit styles the last complete rendering computed, i.e., for how
+        /// many elements it matched the rules, instead of keeping them.
+        /// </summary>
+        internal Int32 ElementsMatched => _elementsMatched;
+
+        /// <summary>
+        /// Gets how many computed styles the last complete rendering computed, instead of
+        /// keeping them.
+        /// </summary>
+        internal Int32 StylesComputed { get; private set; }
+
+        private Int32 _elementsMatched;
+
+        internal RenderStyleCache StyleCache => _styleCache;
 
         public IRenderDevice DefaultDevice => _context.GetService<IRenderDevice>() ?? new DefaultRenderDevice();
 
         public static RenderTreeBuilder GetInstance(IWindow window) => _windowRenderTrees.GetValue(window, (IWindow w) => new RenderTreeBuilder(w));
 
         public ElementRenderNode RenderDocument(IRenderDevice? device = null) =>
-            RenderDocument(CreateStyleCollection(device ?? DefaultDevice));
+            RenderDocument(CreateStyleCollection(device ?? DefaultDevice), true);
 
         /// <summary>
         /// Renders the document with the given styles, which are gathered anew if they are not a
         /// collection of this window's.
         /// </summary>
-        public ElementRenderNode RenderDocument(IStyleCollection styles)
+        public ElementRenderNode RenderDocument(IStyleCollection styles) =>
+            styles is StyleCollection collection ? RenderDocument(collection, false) : RenderDocument(CreateStyleCollection(styles.Device), true);
+
+        /// <summary>
+        /// Renders the document, keeping the styles of the elements that did not change since
+        /// the last render (see RenderStyleCache).
+        /// </summary>
+        private ElementRenderNode RenderDocument(StyleCollection styles, Boolean ownsStyles)
         {
             var document = _window.Document;
             var root = document.DocumentElement ?? throw new InvalidOperationException("The document does not have a root element.");
-            var collection = styles as StyleCollection ?? CreateStyleCollection(styles.Device);
+            // the collection kept serves as well if it has the same rules, and is indexed already
+            var cachedCollection = _styleCache.Prepare(styles, ownsStyles);
+            var cache = cachedCollection is not null ? _styleCache : null;
+            var collection = cachedCollection ?? styles;
 
             _cascadedStyles.Clear();
             _renderedNodes.Clear();
+            _elementsMatched = 0;
+            StylesComputed = 0;
             // the DOM does not change while the tree is built
             var index = collection.GetIndex();
             index.RememberAncestors(true);
 
             try
             {
-                _explicitStyles = ComputeExplicitStyles(root, collection);
+                _explicitStyles = ComputeExplicitStyles(this, root, collection, cache);
                 _explicitStylesCollection = collection;
-                return RenderElement(root, collection, null, null, null);
+                return RenderElement(root, collection, null, null, null, parentDiff: StyleDiff.Same, cache: cache);
             }
             finally
             {
@@ -87,14 +118,15 @@ namespace AngleSharp.Css.RenderTree
         /// for all elements of the document on all cores first. Only the inheritance needs the
         /// parent's computed style, and is done while the tree is built. The DOM is just read.
         /// </summary>
-        private static Dictionary<IElement, ICssStyleDeclaration>? ComputeExplicitStyles(IElement root, StyleCollection collection)
+        private static Dictionary<IElement, ExplicitStyle>? ComputeExplicitStyles(RenderTreeBuilder builder, IElement root, StyleCollection collection, RenderStyleCache? cache)
         {
             var elements = new List<IElement>();
 
-            // shadow hosts (and the shadow trees) are styled by more than the document's rules
+            // shadow hosts (and the shadow trees) are styled by more than the document's rules,
+            // and the elements that did not change keep their explicit styles
             foreach (var element in root.DescendantsAndSelf<IElement>())
             {
-                if (element.ShadowRoot is null)
+                if (element.ShadowRoot is null && (cache is null || !CanKeepExplicitStyle(cache, element)))
                 {
                     elements.Add(element);
                 }
@@ -109,14 +141,18 @@ namespace AngleSharp.Css.RenderTree
             // built once, before the threads read them
             collection.GetIndex();
             collection.GetDefaultRuleCount();
+            var volatileRules = cache?.VolatileRules;
 
             var styles = new ICssStyleDeclaration?[elements.Count];
+            var volatiles = new Boolean[elements.Count];
+            var matched = 0;
 
             Parallel.For(0, elements.Count, i =>
             {
                 try
                 {
-                    styles[i] = collection.ComputeExplicitStyle(elements[i]);
+                    styles[i] = collection.ComputeExplicitStyle(elements[i], volatileRules, out volatiles[i]);
+                    Interlocked.Increment(ref matched);
                 }
                 catch
                 {
@@ -124,17 +160,37 @@ namespace AngleSharp.Css.RenderTree
                 }
             });
 
-            var result = new Dictionary<IElement, ICssStyleDeclaration>(elements.Count);
+            builder._elementsMatched += matched;
+            var result = new Dictionary<IElement, ExplicitStyle>(elements.Count);
 
             for (var i = 0; i < elements.Count; i++)
             {
                 if (styles[i] is { } style)
                 {
-                    result[elements[i]] = style;
+                    result[elements[i]] = new ExplicitStyle(style, volatiles[i]);
                 }
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Gets if the element is matched by the same rules as when its styles were kept.
+        /// </summary>
+        private static Boolean CanKeepExplicitStyle(RenderStyleCache cache, IElement element) =>
+            cache.Get(element) is { IsVolatile: false } && !cache.IsDirty(element);
+
+        private readonly struct ExplicitStyle
+        {
+            public ExplicitStyle(ICssStyleDeclaration style, Boolean isVolatile)
+            {
+                Style = style;
+                IsVolatile = isVolatile;
+            }
+
+            public ICssStyleDeclaration Style { get; }
+
+            public Boolean IsVolatile { get; }
         }
 
         public ICssStyleDeclaration GetElementStyle(IElement element, IRenderDevice? device = null)
@@ -170,10 +226,19 @@ namespace AngleSharp.Css.RenderTree
 
         public ElementRenderNode RenderElement(IElement element, ElementRenderNode parent, IRenderDevice device)
         {
-            var collection = CreateStyleCollection(device);
+            var fresh = CreateStyleCollection(device);
+            var cachedCollection = _styleCache.Prepare(fresh, true);
+            var cache = cachedCollection is not null ? _styleCache : null;
+            var collection = cachedCollection ?? fresh;
             // the specified style of the parent as it is now, also if modified since
             var parentSpecifiedStyle = parent.SpecifiedStyle is CssStyleDeclaration style ? style.Freeze() : Copy(parent.SpecifiedStyle);
-            return RenderElement(element, collection, parent, parentSpecifiedStyle, parent.ComputedStyle);
+            _elementsMatched = 0;
+            StylesComputed = 0;
+            // the styles kept for the subtree were computed with the parent's style kept
+            var parentDiff = cache?.Get(parent.Ref) is { } entry && parent.Ref is not IPseudoElement
+                ? RenderStyleCache.Compare(entry.Computed, parent.ComputedStyle)
+                : StyleDiff.All;
+            return RenderElement(element, collection, parent, parentSpecifiedStyle, parent.ComputedStyle, parentDiff: parentDiff, cache: cache);
         }
 
         /// <summary>
@@ -240,22 +305,65 @@ namespace AngleSharp.Css.RenderTree
             StyleCollection? slottedCollection = null,
             Func<ICssStyleDeclaration?>? getInheritedStyle = null,
             Boolean partial = false,
-            Action<ElementRenderNode, IList<IRenderNode>>? childrenBuilt = null)
+            Action<ElementRenderNode, IList<IRenderNode>>? childrenBuilt = null,
+            StyleDiff? parentDiff = null,
+            RenderStyleCache? cache = null)
         {
             var shadowCollection = CreateShadowCollection(element, collection);
+            // the styles kept are the ones of the elements of the document's tree only
+            var cacheable = cache is not null && explicitStyle is null && shadowCollection is null && slottedCollection is null &&
+                !partial && element is not IPseudoElement && ReferenceEquals(collection, cache.Collection);
+            var entry = cacheable ? cache!.Get(element) : null;
+            var isVolatile = false;
+            var keptExplicit = entry is not null && !entry.IsVolatile && !cache!.IsDirty(element);
 
-            if (explicitStyle is null && shadowCollection is null && _explicitStyles is not null &&
+            if (keptExplicit)
+            {
+                explicitStyle = entry!.Explicit;
+            }
+            else if (explicitStyle is null && shadowCollection is null && _explicitStyles is not null &&
                 ReferenceEquals(collection, _explicitStylesCollection) && _explicitStyles.TryGetValue(element, out var precomputed))
             {
-                explicitStyle = precomputed;
+                explicitStyle = precomputed.Style;
+                isVolatile = precomputed.IsVolatile;
             }
 
-            explicitStyle ??= shadowCollection is not null
-                ? collection.ComputeHostStyle(shadowCollection, element)
-                : collection.ComputeExplicitStyle(element);
+            if (explicitStyle is null)
+            {
+                _elementsMatched++;
+                explicitStyle = shadowCollection is not null
+                    ? collection.ComputeHostStyle(shadowCollection, element)
+                    : collection.ComputeExplicitStyle(element, cacheable ? cache!.VolatileRules : null, out isVolatile);
+            }
 
-            var computeContext = new CssComputeContext(collection.Device, _context, explicitStyle, parentComputedStyle, collection.GetRegistrations());
-            var computedStyle = explicitStyle.PrepareComputedDeclarations(parentComputedStyle!, computeContext).Compute(computeContext).Blockify(element);
+            ICssStyleDeclaration computedStyle;
+            // how the computed style changed since it was kept, which tells the children
+            StyleDiff diff;
+
+            if (entry is not null && parentDiff is not null && (keptExplicit || RenderStyleCache.AreSame(entry.Explicit, explicitStyle)) &&
+                RenderStyleCache.IsUnaffected(parentDiff, explicitStyle))
+            {
+                computedStyle = RenderStyleCache.Reuse(entry);
+                diff = StyleDiff.Same;
+
+                if (!keptExplicit)
+                {
+                    cache!.Store(element, explicitStyle, entry.Computed, isVolatile);
+                }
+            }
+            else
+            {
+                StylesComputed++;
+                var computeContext = new CssComputeContext(collection.Device, _context, explicitStyle, parentComputedStyle, collection.GetRegistrations());
+                computedStyle = explicitStyle.PrepareComputedDeclarations(parentComputedStyle!, computeContext).Compute(computeContext).Blockify(element);
+                diff = entry is not null ? RenderStyleCache.Compare(entry.Computed, computedStyle) : StyleDiff.All;
+
+                if (cacheable)
+                {
+                    cache!.Store(element, explicitStyle, computedStyle, isVolatile);
+                }
+            }
+
             var pending = partial ? new PendingChildren(this, collection, shadowCollection, slottedCollection, getInheritedStyle, childrenBuilt) : null;
             var children = partial ? null : new List<IRenderNode>();
             // inherits the specified style of the parent node, unless another one is given
@@ -264,13 +372,13 @@ namespace AngleSharp.Css.RenderTree
             if (children is not null)
             {
                 _renderedNodes[element] = node;
-                AddChildren(node, children, collection, shadowCollection, slottedCollection, false);
+                AddChildren(node, children, collection, shadowCollection, slottedCollection, false, cacheable ? cache : null, cacheable ? diff : StyleDiff.All);
             }
 
             return node;
         }
 
-        private void AddChildren(ElementRenderNode node, List<IRenderNode> children, StyleCollection collection, StyleCollection? shadowCollection, StyleCollection? slottedCollection, Boolean partial)
+        private void AddChildren(ElementRenderNode node, List<IRenderNode> children, StyleCollection collection, StyleCollection? shadowCollection, StyleCollection? slottedCollection, Boolean partial, RenderStyleCache? cache = null, StyleDiff? diff = null)
         {
             var element = node.Ref;
             var beforeNode = element is IPseudoElement ? null : RenderPseudoElement(element, "before", collection, node, node.ComputedStyle, partial);
@@ -280,7 +388,7 @@ namespace AngleSharp.Css.RenderTree
                 children.Add(beforeNode);
             }
 
-            AddContent(node, children, collection, shadowCollection, slottedCollection, partial);
+            AddContent(node, children, collection, shadowCollection, slottedCollection, partial, cache: cache, diff: diff);
 
             var afterNode = element is IPseudoElement ? null : RenderPseudoElement(element, "after", collection, node, node.ComputedStyle, partial);
 
@@ -293,7 +401,7 @@ namespace AngleSharp.Css.RenderTree
         /// <summary>
         /// Adds the children of the node without its ::before and ::after.
         /// </summary>
-        private void AddContent(ElementRenderNode node, List<IRenderNode> children, StyleCollection collection, StyleCollection? shadowCollection, StyleCollection? slottedCollection, Boolean partial, Action<ElementRenderNode, IList<IRenderNode>>? childrenBuilt = null)
+        private void AddContent(ElementRenderNode node, List<IRenderNode> children, StyleCollection collection, StyleCollection? shadowCollection, StyleCollection? slottedCollection, Boolean partial, Action<ElementRenderNode, IList<IRenderNode>>? childrenBuilt = null, RenderStyleCache? cache = null, StyleDiff? diff = null)
         {
             var element = node.Ref;
             var computedStyle = node.ComputedStyle;
@@ -314,7 +422,7 @@ namespace AngleSharp.Css.RenderTree
             {
                 if (child.Node is IElement childElement)
                 {
-                    children.Add(RenderElement(childElement, child.Collection, node, null, computedStyle, slottedCollection: child.SlottedCollection, partial: partial, childrenBuilt: childrenBuilt));
+                    children.Add(RenderElement(childElement, child.Collection, node, null, computedStyle, slottedCollection: child.SlottedCollection, partial: partial, childrenBuilt: childrenBuilt, parentDiff: diff, cache: cache));
                 }
                 else if (child.Node is IText childText)
                 {

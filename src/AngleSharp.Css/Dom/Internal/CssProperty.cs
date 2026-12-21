@@ -27,6 +27,8 @@ namespace AngleSharp.Css.Dom
         private KeywordState _keyword;
         // the last computed declaration with what its value depended on, see Compute
         private ComputedMemo _computed;
+        // the declaration of a rule or an inline style the property was put in first, if any
+        private CssStyleDeclaration _owner;
 
         #endregion
 
@@ -56,22 +58,33 @@ namespace AngleSharp.Css.Dom
             get => _value?.CssText ?? String.Empty;
             set
             {
-                if (IsShorthand && value.IndexOf(FunctionNames.Var, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    var source = new StringSource(value);
-                    source.SkipSpacesAndComments();
-                    var parsed = _converter.Convert(source);
-                    source.SkipSpacesAndComments();
-
-                    if (parsed != null && source.IsDone && parsed is not CssVarValue)
-                    {
-                        SetValue(parsed);
-                        return;
-                    }
-                }
-
-                SetValue(_converter.Convert(value));
+                InitValue(value);
+                // the declaration may be one of a rule or an inline style that is in use
+                _owner?.OnPropertyModified();
             }
+        }
+
+        /// <summary>
+        /// Sets the value of a declaration that is not part of any style yet, e.g. one
+        /// just created to be added, which hence cannot outdate any computed style.
+        /// </summary>
+        internal void InitValue(String value)
+        {
+            if (IsShorthand && value.IndexOf(FunctionNames.Var, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                var source = new StringSource(value);
+                source.SkipSpacesAndComments();
+                var parsed = _converter.Convert(source);
+                source.SkipSpacesAndComments();
+
+                if (parsed != null && source.IsDone && parsed is not CssVarValue)
+                {
+                    SetValue(parsed);
+                    return;
+                }
+            }
+
+            SetValue(_converter.Convert(value));
         }
 
         public Boolean HasValue => _value != null;
@@ -100,8 +113,27 @@ namespace AngleSharp.Css.Dom
         public Boolean IsImportant
         {
             get => _important;
-            set => _important = value;
+            set
+            {
+                if (_important != value)
+                {
+                    _important = value;
+                    _owner?.OnPropertyModified();
+                }
+            }
         }
+
+        /// <summary>
+        /// Sets the priority of a declaration that is not part of any style yet (see InitValue).
+        /// </summary>
+        internal void InitImportant(Boolean value) => _important = value;
+
+        /// <summary>
+        /// Makes the declaration of a rule or an inline style the one that a change of the
+        /// property outdates styles for (see CssStyleVersion), unless it was put in another one
+        /// before: the declarations of a cascade (or a copy) share the properties.
+        /// </summary>
+        internal void Adopt(CssStyleDeclaration owner) => _owner ??= owner;
 
         public String CssText => this.ToCss();
 

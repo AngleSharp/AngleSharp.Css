@@ -32,6 +32,7 @@ namespace AngleSharp.Css.Dom
             {
                 _name = value;
                 CssPropertyRegistryCache.Invalidate();
+                CssStyleVersion.Advance(this);
             }
         }
 
@@ -84,7 +85,11 @@ namespace AngleSharp.Css.Dom
         }
 
         // the registrations of documents may change
-        protected override void OnDescriptorsChanged() => CssPropertyRegistryCache.Invalidate();
+        protected override void OnDescriptorsChanged()
+        {
+            CssPropertyRegistryCache.Invalidate();
+            CssStyleVersion.Advance(this);
+        }
 
         protected override void ReplaceWith(ICssRule rule)
         {

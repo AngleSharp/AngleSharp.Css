@@ -35,7 +35,7 @@ namespace AngleSharp.Css.Dom
             : base(owner, CssRuleType.Style)
         {
             _style = new CssStyleDeclaration(this);
-            _rules = new CssRuleList();
+            _rules = new CssRuleList(this);
             _selectorList = null;
         }
 
@@ -211,6 +211,8 @@ namespace AngleSharp.Css.Dom
 
         internal void ChangeSelector(ISelector value)
         {
+            // the selectors of nested rules are not in the signature of a collection
+            CssStyleVersion.Advance(this);
             _selectorList = null;
             _selectorListTargetsPseudo = null;
             _indexInfo = null;

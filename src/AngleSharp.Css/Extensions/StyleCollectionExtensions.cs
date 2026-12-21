@@ -157,10 +157,17 @@ namespace AngleSharp.Css
         /// <param name="styles">The style rules to apply.</param>
         /// <param name="element">The element to compute the cascade for.</param>
         /// <returns>Returns the explicit read-only style declaration.</returns>
-        public static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element)
+        public static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element) =>
+            ComputeExplicitStyle(styles, element, null, out _);
+
+        /// <summary>
+        /// Computes the explicit style like ComputeExplicitStyle, and tells if one of the rules
+        /// that may match the element (its candidates) is volatile (see StyleDependencies).
+        /// </summary>
+        internal static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element, Boolean[]? volatileRules, out Boolean isVolatile)
         {
             var ctx = element.Owner?.Context ?? throw new InvalidOperationException("The element must be associated with a browsing context.");
-            var matches = styles.SortBySpecificity(element);
+            var matches = styles.SortBySpecificity(element, volatileRules, out isVolatile);
             var computedStyle = new CssStyleDeclaration(ctx, CountDeclarations(matches));
             var i = 0;
 
@@ -359,8 +366,12 @@ namespace AngleSharp.Css
             return matches;
         }
 
-        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element)
+        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element) =>
+            SortBySpecificity(styles, element, null, out _);
+
+        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element, Boolean[]? volatileRules, out Boolean isVolatile)
         {
+            isVolatile = false;
             // Resolving the scope once is equivalent to letting every TryMatch call
             // fall back to it, but avoids re-reading DocumentElement per rule.
             var scope = (styles as StyleCollection)?.Scope ?? element.Owner?.DocumentElement;
@@ -379,6 +390,11 @@ namespace AngleSharp.Css
                 // the candidates keep the order of the rules, as required by the cascade
                 foreach (var i in candidates)
                 {
+                    if (volatileRules is not null && volatileRules[i])
+                    {
+                        isVolatile = true;
+                    }
+
                     MapPriority(rules[i], element, scope, collection.Device, i < defaultRuleCount, collection.GetLayerRank(i), matches);
                 }
             }

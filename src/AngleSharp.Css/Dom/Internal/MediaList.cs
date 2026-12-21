@@ -18,6 +18,9 @@ namespace AngleSharp.Css.Dom
 
         private readonly IBrowsingContext _context;
         private readonly List<ICssMedium> _media;
+        // what the list belongs to (see CssStyleVersion), if a sheet or a rule
+        private readonly ICssStyleSheet _sheet;
+        private readonly ICssRule _rule;
 
         private static readonly CssMedium replacementMedium = new(CssKeywords.All, inverse: true, exclusive: false);
 
@@ -29,6 +32,18 @@ namespace AngleSharp.Css.Dom
         {
             _context = context;
             _media = new List<ICssMedium>();
+        }
+
+        internal MediaList(IBrowsingContext context, ICssStyleSheet sheet)
+            : this(context)
+        {
+            _sheet = sheet;
+        }
+
+        internal MediaList(IBrowsingContext context, ICssRule rule)
+            : this(context)
+        {
+            _rule = rule;
         }
 
         #endregion
@@ -57,8 +72,21 @@ namespace AngleSharp.Css.Dom
 
         #region Methods
 
+        private void Advance()
+        {
+            if (_sheet is not null)
+            {
+                CssStyleVersion.Advance(_sheet);
+            }
+            else if (_rule is not null)
+            {
+                CssStyleVersion.Advance(_rule);
+            }
+        }
+
         public void SetMediaText(String value, Boolean throwOnError)
         {
+            Advance();
             _media.Clear();
             var v = String.IsNullOrEmpty(value) ? String.Empty : value;
             var media = MediaParser.Parse(v, ValidatorFactory) ?? Enumerable.Repeat<CssMedium>(null, 1);
@@ -75,6 +103,7 @@ namespace AngleSharp.Css.Dom
         {
             var medium = MediumParser.Parse(newMedium, ValidatorFactory) ?? throw new DomException(DomError.Syntax);
             _media.Add(medium);
+            Advance();
         }
 
         public void Remove(String oldMedium)
@@ -86,6 +115,7 @@ namespace AngleSharp.Css.Dom
                 if (_media[i].Equals(medium))
                 {
                     _media.RemoveAt(i);
+                    Advance();
                     return;
                 }
             }
@@ -95,6 +125,7 @@ namespace AngleSharp.Css.Dom
 
         public void Replace(IEnumerable<ICssMedium> media)
         {
+            Advance();
             _media.Clear();
             _media.AddRange(media);
         }

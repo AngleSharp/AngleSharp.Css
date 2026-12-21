@@ -1,0 +1,396 @@
+#nullable disable
+namespace AngleSharp.Css.Tests.Styling
+{
+    using AngleSharp.Css.Dom;
+    using AngleSharp.Css.RenderTree;
+    using AngleSharp.Css.Values;
+    using AngleSharp.Dom;
+    using AngleSharp.Html.Dom;
+    using AngleSharp.Html.Parser;
+    using NUnit.Framework;
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using System.Text;
+
+    /// <summary>
+    /// Rendering a document again keeps the styles of the elements that did not change (see
+    /// RenderStyleCache), which must give the same render tree as styling everything again.
+    /// </summary>
+    [TestFixture]
+    public class IncrementalRenderTests
+    {
+        private const String Sheet = @"
+            .a .b { color: red } .a > .c { margin-left: 3px }
+            .s + .t { padding-top: 2px } .s ~ div .u { border-top: 1px solid blue }
+            .x:not(.y) { font-weight: 700 } :is(.p .q) { text-decoration: underline }
+            .n { .m { color: green } & > .k { color: purple } }
+            .h:has(.hh) { background-color: yellow } [data-x] span { letter-spacing: 1px }
+            #idd .c2 { word-spacing: 2px } li:first-child { font-style: italic } li + li { margin-top: 1px }
+            p:empty { display: none } .w { width: inherit } input:checked + label { color: orange }
+            .vw { width: 10vw } @media (min-width: 900px) { .mq { color: teal } }
+            .r { font-size: 2rem } div::before { content: attr(data-before) }
+            .pc:hover { color: navy } .fc:first-child { color: maroon }
+            .root { padding-left: var(--z, 1px) } .hidden { display: none }
+            #pop:popover-open + span { color: coral } dialog:modal ~ span { color: gold }
+            .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }";
+
+        private const String Body = @"
+            <div id=root class=root>
+              <div id=d1><span id=s1 class=b>b</span><span id=s2 class=c>c</span><p id=pe class=q></p></div>
+              <div id=d2 class=s></div><div id=d3 class=t><div><span id=u class=u>u</span></div></div>
+              <span id=x class=x>x</span>
+              <div id=n class=n><div id=m class=m><span class=k id=k>k</span></div><span class=k id=k2>k2</span></div>
+              <div id=h class=h><span id=hh>hh</span></div>
+              <div id=dx><span id=sx>sx</span></div>
+              <div id=ic><span class=c2 id=c2>c2</span></div>
+              <ul id=ul><li id=l1>1</li><li id=l2>2</li></ul>
+              <div id=w1 style='width: 10px'><div class=w id=w2><div class=w id=w3>w</div></div></div>
+              <input type=checkbox id=cb><label id=lb>l</label>
+              <div class='vw mq' id=vw>v</div>
+              <span class=r id=r>r</span>
+              <div id=pc class=pc><span id=pcs>p</span></div>
+              <div><span id=fc class=fc>f</span></div>
+              <table id=tb><tr><td id=td>t</td></tr></table>
+              <div id=pop popover>p</div><span id=afterpop>a</span>
+              <dialog id=dlg>d</dialog><span id=afterdlg>a</span>
+              <div class=fw><a id=fa href='#f'>f</a><span id=afterfa>a</span></div>
+              <a id=ln><b id=lnb>b</b></a>
+            </div>";
+
+        private static IEnumerable<TestCaseData> Changes()
+        {
+            yield return Change("inline inherited value", d => E(d, "root").GetStyle().SetProperty("color", "blue"));
+            yield return Change("inline value inherited explicitly", d => E(d, "w1").GetStyle().SetProperty("width", "20px"));
+            yield return Change("inline value not inherited", d => E(d, "d1").GetStyle().SetProperty("margin-top", "4px"));
+            yield return Change("style attribute", d => E(d, "d1").SetAttribute("style", "font-size: 30px"));
+            yield return Change("style attribute removed", d => E(d, "w1").RemoveAttribute("style"));
+            yield return Change("inline declaration changed directly", d => E(d, "w1").GetStyle().GetProperty("width").Value = "3em");
+            yield return Change("class of an ancestor", d => E(d, "d1").ClassList.Add("a"));
+            yield return Change("class of a preceding sibling", d => E(d, "d2").ClassList.Remove("s"));
+            yield return Change("class in :not()", d => E(d, "x").ClassList.Add("y"));
+            yield return Change("class in :is()", d => E(d, "d1").ClassList.Add("p"));
+            yield return Change("class of a nesting rule", d => E(d, "n").ClassList.Remove("n"));
+            yield return Change("class of a nested rule", d => E(d, "m").ClassList.Remove("m"));
+            yield return Change("class in :has()", d => E(d, "hh").ClassList.Add("hh"));
+            yield return Change("attribute of an ancestor", d => E(d, "dx").SetAttribute("data-x", "1"));
+            yield return Change("id of an ancestor", d => E(d, "ic").Id = "idd", repeatable: false);
+            yield return Change("class hiding a subtree", d => E(d, "d3").ClassList.Add("hidden"));
+            yield return Change("child inserted first", d => E(d, "ul").Prepend(d.CreateElement("li")));
+            yield return Change("child removed", d => E(d, "l1").Remove(), repeatable: false);
+            yield return Change("element moved", d => E(d, "root").AppendChild(E(d, "d2")));
+            yield return Change("text of an empty element", d => E(d, "pe").TextContent = "now");
+            yield return Change("checkedness", d => ((IHtmlInputElement)E(d, "cb")).IsChecked = true);
+            yield return Change("forced hover", d => E(d, "pc").SetPseudoClass("hover"));
+            yield return Change("forced structural state", d => E(d, "fc").SetPseudoClass("first-child", false));
+            yield return Change("font size of the root", d => d.DocumentElement.GetStyle().SetProperty("font-size", "20px"));
+            yield return Change("attribute read by attr()", d => E(d, "d1").SetAttribute("data-before", "B"));
+            yield return Change("attribute of a table", d => E(d, "tb").SetAttribute("border", "1"));
+            yield return Change("popover shown", d => ((IHtmlElement)E(d, "pop")).ShowPopover(), repeatable: false);
+            yield return Change("dialog shown as a modal", d => ((IHtmlDialogElement)E(d, "dlg")).ShowModal(), repeatable: false);
+            yield return Change("focus", d => ((IHtmlElement)E(d, "fa")).DoFocus(), repeatable: false);
+            yield return Change("element becoming a link", d => E(d, "ln").SetAttribute("href", "#x"));
+            yield return Change("rule inserted", d => Sheet0(d).Insert(".b { color: lime }", Sheet0(d).Rules.Length));
+            yield return Change("declaration of a rule", d => StyleRule(d, ".x:not(.y)").Style.SetProperty("font-weight", "300"));
+            yield return Change("declaration of a rule changed directly", d => StyleRule(d, ".r").Style.GetProperty("font-size").Value = "3rem");
+            yield return Change("priority of a declaration changed directly", d => StyleRule(d, "#idd .c2").Style.GetProperty("word-spacing").IsImportant ^= true);
+            yield return Change("inline declaration added without the attribute", d => ((CssStyleDeclaration)E(d, "d1").GetStyle()).AddProperty(
+                new CssProperty("margin-left", ValueConverters.LengthConverter, PropertyFlags.None, new CssLengthValue(9, CssLengthValue.Unit.Px))));
+            yield return Change("selector of a rule", d => StyleRule(d, ".a .b").SelectorText = "#root .b", repeatable: false);
+            yield return Change("declaration of a nested rule", d => ((ICssStyleRule)StyleRule(d, ".n").Rules[0]).Style.SetProperty("color", "olive"));
+            yield return Change("condition of a media rule", d => Sheet0(d).Rules.OfType<ICssMediaRule>().First().Media.MediaText = "(max-width: 900px)");
+            yield return Change("registered property", d => d.DefaultView.RegisterProperty(new PropertyDefinition
+            {
+                Name = "--z",
+                Syntax = "<length>",
+                Inherits = true,
+                InitialValue = "3px",
+            }), repeatable: false);
+        }
+
+        private static TestCaseData Change(String name, Action<IDocument> change, Boolean repeatable = true) =>
+            new TestCaseData(change, repeatable).SetName("KeptStylesFollow: " + name);
+
+        [TestCaseSource(nameof(Changes))]
+        public void RenderingAfterAChangeGivesTheSameTreeAsRenderingAnew(Action<IDocument> change, Boolean repeatable)
+        {
+            var document = Parse();
+            AssertSameAsFresh(document, "initial");
+            change(document);
+            AssertSameAsFresh(document, "after the change");
+
+            if (repeatable)
+            {
+                // and once more, i.e., with what was kept the second time
+                change(document);
+                AssertSameAsFresh(document, "after the change again");
+            }
+        }
+
+        [Test]
+        public void RenderingAfterAllChangesInARowGivesTheSameTreeAsRenderingAnew()
+        {
+            var document = Parse();
+            AssertSameAsFresh(document, "initial");
+
+            foreach (var data in Changes())
+            {
+                ((Action<IDocument>)data.Arguments[0])(document);
+                AssertSameAsFresh(document, data.TestName);
+            }
+        }
+
+        [Test]
+        public void ChangingTheDeviceRestylesTheDocument()
+        {
+            var device = new DefaultRenderDevice { ViewPortWidth = 800, ViewPortHeight = 600 };
+            var document = Parse(device);
+            AssertSameAsFresh(document, "initial");
+            device.ViewPortWidth = 1000;
+            AssertSameAsFresh(document, "wider");
+        }
+
+        [Test]
+        public void RenderingASubtreeAgainKeepsWhatDidNotChange()
+        {
+            var document = Parse();
+            var window = document.DefaultView;
+            var tree = window.Render();
+            var parent = Find(tree, "root");
+
+            E(document, "w1").GetStyle().SetProperty("width", "25px");
+            var node = window.Render(E(document, "w1"), parent);
+
+            AppContext.SetSwitch(RenderStyleCache.DisableSwitch, true);
+
+            try
+            {
+                Assert.AreEqual(Describe(Find(window.Render(), "w1")), Describe(node));
+            }
+            finally
+            {
+                AppContext.SetSwitch(RenderStyleCache.DisableSwitch, false);
+            }
+        }
+
+        [Test]
+        public void ChangingAValueNotInheritedOnlyStylesTheElement()
+        {
+            var html = new StringBuilder("<style>.item { color: red }</style><div id=top>");
+
+            for (var i = 0; i < 50; i++)
+            {
+                html.Append("<div class=item><span>x</span></div>");
+            }
+
+            html.Append("</div>");
+            var document = Parse(html.ToString());
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            var parent = Find(window.Render(), "top").Parent;
+
+            E(document, "top").GetStyle().SetProperty("margin-left", "7px");
+            window.Render(E(document, "top"), parent);
+
+            Assert.AreEqual(1, builder.ElementsMatched);
+            Assert.AreEqual(1, builder.StylesComputed);
+
+            // an inherited value is computed for the whole subtree, but nothing is matched again
+            E(document, "top").GetStyle().SetProperty("color", "blue");
+            window.Render(E(document, "top"), parent);
+
+            Assert.AreEqual(1, builder.ElementsMatched);
+            Assert.AreEqual(101, builder.StylesComputed);
+        }
+
+        [Test]
+        public void TogglingAClassOnlyMatchesTheElementsItMayChange()
+        {
+            var html = new StringBuilder("<style>.on { margin-left: 2px } .on > b { color: red }</style><div id=top>");
+
+            for (var i = 0; i < 50; i++)
+            {
+                html.Append("<div id=d").Append(i).Append("><b>x</b><i>y</i></div>");
+            }
+
+            html.Append("</div>");
+            var document = Parse(html.ToString());
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            window.Render();
+
+            E(document, "d7").ClassList.Add("on");
+            window.Render();
+
+            // the element and its children (.on > b), but none of the others
+            Assert.AreEqual(3, builder.ElementsMatched);
+            Assert.AreEqual("rgba(255, 0, 0, 1)", Find(window.Render(), "d7").Children.OfType<ElementRenderNode>().First().ComputedStyle.GetPropertyValue("color"));
+        }
+
+        private static IEnumerable<TestCaseData> ChangesOfAnotherDocument()
+        {
+            yield return Other("rule inserted", d => Sheet0(d).Insert(".b { color: lime }", 0));
+            yield return Other("declaration of a rule", d => StyleRule(d, ".x:not(.y)").Style.SetProperty("font-weight", "300"));
+            yield return Other("declaration of a rule changed directly", d => StyleRule(d, ".r").Style.GetProperty("font-size").Value = "3rem");
+            yield return Other("selector of a rule", d => StyleRule(d, ".a .b").SelectorText = "#root .b");
+            yield return Other("condition of a media rule", d => Sheet0(d).Rules.OfType<ICssMediaRule>().First().Media.MediaText = "(max-width: 900px)");
+            yield return Other("inline declaration changed directly", d => E(d, "w1").GetStyle().GetProperty("width").Value = "3em");
+            yield return Other("forced structural state", d => E(d, "fc").SetPseudoClass("first-child", false));
+        }
+
+        private static TestCaseData Other(String name, Action<IDocument> change) =>
+            new TestCaseData(change).SetName("KeptStylesStay: " + name + " in another document");
+
+        [TestCaseSource(nameof(ChangesOfAnotherDocument))]
+        public void ChangingAnotherDocumentKeepsTheStyles(Action<IDocument> change)
+        {
+            var document = Parse();
+            var other = Parse();
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            window.Render();
+            other.DefaultView.Render();
+            // the elements matched every time (e.g. for :hover)
+            window.Render();
+            var matched = builder.ElementsMatched;
+            var computed = builder.StylesComputed;
+
+            change(other);
+            window.Render();
+
+            Assert.AreEqual(matched, builder.ElementsMatched);
+            Assert.AreEqual(computed, builder.StylesComputed);
+
+            // while the same change of the document itself is seen
+            change(document);
+            AssertSameAsFresh(document, "changed itself");
+        }
+
+        [Test]
+        public void PopoversAndDialogsRemovedAreNotHeld()
+        {
+            var document = Parse();
+            var window = document.DefaultView;
+            var cache = RenderTreeBuilder.GetInstance(window).StyleCache;
+            window.Render();
+            var followed = cache.CandidateCount;
+
+            for (var i = 0; i < 20; i++)
+            {
+                var popover = document.CreateElement("div");
+                popover.SetAttribute("popover", "");
+                var holder = document.CreateElement("section");
+                holder.AppendChild(document.CreateElement("dialog"));
+                document.Body.AppendChild(popover);
+                document.Body.AppendChild(holder);
+                window.Render();
+                popover.Remove();
+                holder.Remove();
+                AssertSameAsFresh(document, "removed " + i);
+            }
+
+            Assert.AreEqual(followed, cache.CandidateCount);
+
+            E(document, "pop").RemoveAttribute("popover");
+            window.Render();
+            Assert.AreEqual(followed - 1, cache.CandidateCount);
+        }
+
+        [Test]
+        public void PopoversMovedOrMadeAgainAreStillFollowed()
+        {
+            var document = Parse();
+            var window = document.DefaultView;
+            var pop = (IHtmlElement)E(document, "pop");
+            AssertSameAsFresh(document, "initial");
+
+            // moved: removed, and then added
+            E(document, "afterpop").Before(pop);
+            E(document, "afterpop").Before(pop);
+            AssertSameAsFresh(document, "moved");
+            pop.ShowPopover();
+            AssertSameAsFresh(document, "shown after the move");
+
+            pop.HidePopover();
+            pop.RemoveAttribute("popover");
+            AssertSameAsFresh(document, "no popover");
+            pop.SetAttribute("popover", "");
+            pop.ShowPopover();
+            AssertSameAsFresh(document, "a popover again, shown");
+        }
+
+        private static IDocument Parse(DefaultRenderDevice device = null) =>
+            Parse("<style>" + Sheet + "</style>" + Body, device);
+
+        private static IDocument Parse(String html, DefaultRenderDevice device = null)
+        {
+            var config = Configuration.Default.WithCss().WithRenderDevice(device ?? new DefaultRenderDevice { ViewPortWidth = 1000, ViewPortHeight = 800 });
+            return BrowsingContext.New(config).GetService<IHtmlParser>().ParseDocument(html);
+        }
+
+        private static IElement E(IDocument document, String id) => document.GetElementById(id);
+
+        private static ICssStyleSheet Sheet0(IDocument document) => (ICssStyleSheet)document.StyleSheets[0];
+
+        private static ICssStyleRule StyleRule(IDocument document, String selector) =>
+            Sheet0(document).Rules.OfType<ICssStyleRule>().First(m => m.SelectorText == selector);
+
+        private static void AssertSameAsFresh(IDocument document, String step)
+        {
+            var window = document.DefaultView;
+            var kept = Describe(window.Render());
+            String fresh;
+
+            AppContext.SetSwitch(RenderStyleCache.DisableSwitch, true);
+
+            try
+            {
+                fresh = Describe(window.Render());
+            }
+            finally
+            {
+                AppContext.SetSwitch(RenderStyleCache.DisableSwitch, false);
+            }
+
+            Assert.AreEqual(fresh, kept, step);
+        }
+
+        private static ElementRenderNode Find(IRenderNode node, String id)
+        {
+            if (node is ElementRenderNode element && node.Ref is IElement { Id: var elementId } && elementId == id && node.Ref is not IPseudoElement)
+            {
+                return element;
+            }
+
+            return node.Children.Select(child => Find(child, id)).FirstOrDefault(found => found is not null);
+        }
+
+        private static String Describe(IRenderNode node)
+        {
+            var result = new StringBuilder();
+            Describe(node, result, 0);
+            return result.ToString();
+        }
+
+        private static void Describe(IRenderNode node, StringBuilder result, Int32 depth)
+        {
+            result.Append(' ', depth * 2);
+
+            if (node is ElementRenderNode element)
+            {
+                result.Append(element.Ref is IPseudoElement pseudo ? "::" + pseudo.PseudoName : element.Ref.LocalName)
+                    .Append('#').Append(element.Ref.Id).Append(" { ").Append(element.SpecifiedStyle.CssText)
+                    .Append(" } { ").Append(element.ComputedStyle.CssText).AppendLine(" }");
+            }
+            else
+            {
+                result.Append('"').Append(node.Ref.TextContent).AppendLine("\"");
+            }
+
+            foreach (var child in node.Children)
+            {
+                Describe(child, result, depth + 1);
+            }
+        }
+    }
+}

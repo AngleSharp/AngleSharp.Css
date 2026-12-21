@@ -20,6 +20,11 @@ namespace AngleSharp.Css.Dom
 
         public String Text => "&";
 
+        /// <summary>
+        /// Gets the rule the declarations are nested in.
+        /// </summary>
+        public CssStyleRule Rule => _parent;
+
         public Priority Specificity => _parent.Selector?.Specificity ?? Priority.Zero;
 
         public void Accept(ISelectorVisitor visitor)
