@@ -36,7 +36,7 @@ namespace AngleSharp.Css.Tests.Styling
             #pop:popover-open + span { color: coral } dialog:modal ~ span { color: gold }
             .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }
             .cq { container-type: inline-size; width: 400px } @container (width > 300px) { .ci { color: teal } }
-            .ci { @container style(--mode: on) { margin-left: 5px } } .cl { color: red; b { color: blue } color: tomato }";
+            .cu { padding-left: 10cqw } .ci { @container style(--mode: on) { margin-left: 5px } } .cl { color: red; b { color: blue } color: tomato }";
 
         private const String Body = @"
             <div id=root class=root>
@@ -60,7 +60,7 @@ namespace AngleSharp.Css.Tests.Styling
               <dialog id=dlg>d</dialog><span id=afterdlg>a</span>
               <div class=fw><a id=fa href='#f'>f</a><span id=afterfa>a</span></div>
               <a id=ln><b id=lnb>b</b></a>
-              <div id=cq class=cq><p id=cp><span class=ci id=ci>c</span></p></div><div id=cl>c</div>
+              <div id=cq class=cq><p id=cp><span class=ci id=ci>c</span><i><u class=cu id=cu>c</u></i></p></div><div id=cl>c</div>
             </div>";
 
         private static IEnumerable<TestCaseData> Changes()

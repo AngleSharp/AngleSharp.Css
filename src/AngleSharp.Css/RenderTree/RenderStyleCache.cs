@@ -140,9 +140,9 @@ namespace AngleSharp.Css.RenderTree
         /// <summary>
         /// Keeps the styles of the element.
         /// </summary>
-        public void Store(IElement element, ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computedStyle, Boolean isVolatile)
+        public void Store(IElement element, ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computedStyle, Boolean isVolatile, Boolean hasReadContainer = false)
         {
-            _entries[element] = new Entry(explicitStyle, Freeze(computedStyle), isVolatile);
+            _entries[element] = new Entry(explicitStyle, Freeze(computedStyle), isVolatile, hasReadContainer);
 
             if (_dirty.Count > 0)
             {
@@ -706,11 +706,12 @@ namespace AngleSharp.Css.RenderTree
         /// </summary>
         internal sealed class Entry
         {
-            public Entry(ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computed, Boolean isVolatile)
+            public Entry(ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computed, Boolean isVolatile, Boolean hasReadContainer)
             {
                 Explicit = explicitStyle;
                 Computed = computed;
                 IsVolatile = isVolatile;
+                HasReadContainer = hasReadContainer;
             }
 
             public ICssStyleDeclaration Explicit { get; }
@@ -724,6 +725,11 @@ namespace AngleSharp.Css.RenderTree
             /// Gets if a volatile rule may match the element, i.e., it is matched every time.
             /// </summary>
             public Boolean IsVolatile { get; }
+
+            /// <summary>
+            /// Gets if the style has container units, i.e., it is computed every time.
+            /// </summary>
+            public Boolean HasReadContainer { get; }
         }
 
         /// <summary>

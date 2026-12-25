@@ -141,6 +141,11 @@ namespace AngleSharp.Css.Values
         public Boolean IsRelative => !IsAbsolute;
 
         /// <summary>
+        /// Gets if the length is relative to a query container.
+        /// </summary>
+        public Boolean IsContainerRelative => _unit >= Unit.Cqw && _unit <= Unit.Cqmax;
+
+        /// <summary>
         /// Gets the type of the length.
         /// </summary>
         public Unit Type => _unit;
@@ -186,6 +191,12 @@ namespace AngleSharp.Css.Values
                     Unit.Dvh => UnitNames.Dvh,
                     Unit.Dvmin => UnitNames.Dvmin,
                     Unit.Dvmax => UnitNames.Dvmax,
+                    Unit.Cqw => UnitNames.Cqw,
+                    Unit.Cqh => UnitNames.Cqh,
+                    Unit.Cqi => UnitNames.Cqi,
+                    Unit.Cqb => UnitNames.Cqb,
+                    Unit.Cqmin => UnitNames.Cqmin,
+                    Unit.Cqmax => UnitNames.Cqmax,
                     _ => String.Empty,
                 };
             }
@@ -286,6 +297,12 @@ namespace AngleSharp.Css.Values
                 }
             }
 
+            if (IsContainerRelative && context is IContainerComputeContext container &&
+                container.GetContainerSize(_unit) is { } size)
+            {
+                return new CssLengthValue(_value * 0.01 * size, Unit.Px, true);
+            }
+
             if (_unit != CssLengthValue.Unit.Px)
             {
                 var px = ToPixel(context.Device);
@@ -356,6 +373,12 @@ namespace AngleSharp.Css.Values
                 "dvh" => Unit.Dvh,
                 "dvmin" => Unit.Dvmin,
                 "dvmax" => Unit.Dvmax,
+                "cqw" => Unit.Cqw,
+                "cqh" => Unit.Cqh,
+                "cqi" => Unit.Cqi,
+                "cqb" => Unit.Cqb,
+                "cqmin" => Unit.Cqmin,
+                "cqmax" => Unit.Cqmax,
                 "%" => Unit.Percent,
                 _ => Unit.None,
             };
@@ -485,14 +508,15 @@ namespace AngleSharp.Css.Values
 
         /// <summary>
         /// Maps the small, large, and dynamic viewport units to the plain viewport units. A
-        /// render device only knows a single viewport, i.e., they are all the same.
+        /// render device only knows a single viewport, i.e., they are all the same. Without a
+        /// query container its units refer to the (small) viewport, too.
         /// </summary>
         private static Unit GetViewportUnit(Unit unit) => unit switch
         {
-            Unit.Svw or Unit.Lvw or Unit.Dvw => Unit.Vw,
-            Unit.Svh or Unit.Lvh or Unit.Dvh => Unit.Vh,
-            Unit.Svmin or Unit.Lvmin or Unit.Dvmin => Unit.Vmin,
-            Unit.Svmax or Unit.Lvmax or Unit.Dvmax => Unit.Vmax,
+            Unit.Svw or Unit.Lvw or Unit.Dvw or Unit.Cqw or Unit.Cqi => Unit.Vw,
+            Unit.Svh or Unit.Lvh or Unit.Dvh or Unit.Cqh or Unit.Cqb => Unit.Vh,
+            Unit.Svmin or Unit.Lvmin or Unit.Dvmin or Unit.Cqmin => Unit.Vmin,
+            Unit.Svmax or Unit.Lvmax or Unit.Dvmax or Unit.Cqmax => Unit.Vmax,
             _ => unit,
         };
 
@@ -653,7 +677,37 @@ namespace AngleSharp.Css.Values
             /// The value is relative to the dynamic maximum viewport dimension.
             /// 1dvmax = 1/100 of the dynamic maximum viewport dimension.
             /// </summary>
-            Dvmax
+            Dvmax,
+            /// <summary>
+            /// The value is relative to the width of the query container.
+            /// 1cqw = 1/100 of the width of the query container.
+            /// </summary>
+            Cqw,
+            /// <summary>
+            /// The value is relative to the height of the query container.
+            /// 1cqh = 1/100 of the height of the query container.
+            /// </summary>
+            Cqh,
+            /// <summary>
+            /// The value is relative to the inline size of the query container.
+            /// 1cqi = 1/100 of the inline size of the query container.
+            /// </summary>
+            Cqi,
+            /// <summary>
+            /// The value is relative to the block size of the query container.
+            /// 1cqb = 1/100 of the block size of the query container.
+            /// </summary>
+            Cqb,
+            /// <summary>
+            /// The value is relative to the smaller one of cqi and cqb.
+            /// 1cqmin = 1/100 of it.
+            /// </summary>
+            Cqmin,
+            /// <summary>
+            /// The value is relative to the larger one of cqi and cqb.
+            /// 1cqmax = 1/100 of it.
+            /// </summary>
+            Cqmax
         }
 
         #endregion

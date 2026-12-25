@@ -34,7 +34,7 @@ namespace AngleSharp.Css.Values
 
             if (initialText is not null)
             {
-                if (!CssPropertySyntax.IsComputationallyIndependent(initialText))
+                if (!CssPropertySyntax.IsComputationallyIndependent(initialText) || CssPropertySyntax.HasContainerUnits(initialText))
                 {
                     return null;
                 }

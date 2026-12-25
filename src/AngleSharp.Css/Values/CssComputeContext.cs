@@ -5,22 +5,26 @@ namespace AngleSharp.Css.Values
     using System.Linq;
     using AngleSharp.Text;
 
-    sealed class CssComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IFontComputeContext, ISubstitutingComputeContext
+    sealed class CssComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IFontComputeContext, ISubstitutingComputeContext, IContainerComputeContext
     {
         private readonly IRenderDevice _device;
         private readonly IBrowsingContext? _context;
         private readonly CssCustomPropertyResolver _variables;
         private readonly ICssProperties? _parent;
+        private readonly Func<ContainerScope?>? _getContainers;
         private Double? _fontSize;
+        private Double? _containerInline;
+        private Double? _containerBlock;
         // the font size may resolve a custom property differently (see ResolveForFontSize)
         private CssSubstitutionBudget? _budget;
         private CssSubstitutionBudget? _fontSizeBudget;
 
-        public CssComputeContext(IRenderDevice device, IBrowsingContext? context, ICssProperties properties, ICssProperties? parent = null, CssPropertyRegistry? registry = null)
+        public CssComputeContext(IRenderDevice device, IBrowsingContext? context, ICssProperties properties, ICssProperties? parent = null, CssPropertyRegistry? registry = null, Func<ContainerScope?>? getContainers = null)
         {
             _device = device ?? new DefaultRenderDevice();
             _context = context;
             _parent = parent;
+            _getContainers = getContainers;
             Properties = properties;
             Registry = registry;
             // the resolver computes registered custom properties against this context, but only
@@ -66,6 +70,68 @@ namespace AngleSharp.Css.Values
         public ICssValue? InheritedValue(String name) => _parent is CssStyleDeclaration parent
             ? parent.GetDeclaration(name)?.RawValue
             : _parent?.FirstOrDefault(m => m.Name == name)?.RawValue;
+
+        /// <summary>
+        /// Gets if a container unit was computed, i.e., if the style depends on the size of an
+        /// ancestor beyond its computed style.
+        /// </summary>
+        public Boolean HasReadContainer { get; private set; }
+
+        /// <summary>
+        /// Each axis has its own query container, the nearest ancestor that has containment for
+        /// it. Without one the small viewport is taken (CSS Conditional 5, container relative
+        /// lengths), as when the size of the container is not known without a layout.
+        /// </summary>
+        public Double? GetContainerSize(CssLengthValue.Unit unit)
+        {
+            HasReadContainer = true;
+
+            return unit switch
+            {
+                CssLengthValue.Unit.Cqw => GetContainerSize(ContainerCondition.Axes.Width),
+                CssLengthValue.Unit.Cqh => GetContainerSize(ContainerCondition.Axes.Height),
+                CssLengthValue.Unit.Cqi => ContainerInline,
+                CssLengthValue.Unit.Cqb => ContainerBlock,
+                CssLengthValue.Unit.Cqmin => ContainerInline is { } x && ContainerBlock is { } y ? Math.Min(x, y) : null,
+                CssLengthValue.Unit.Cqmax => ContainerInline is { } x && ContainerBlock is { } y ? Math.Max(x, y) : null,
+                _ => null,
+            };
+        }
+
+        private Double? ContainerInline => _containerInline ??= GetContainerSize(ContainerCondition.Axes.Inline);
+
+        private Double? ContainerBlock => _containerBlock ??= GetContainerSize(ContainerCondition.Axes.Block);
+
+        private Double? GetContainerSize(ContainerCondition.Axes axis)
+        {
+            var container = _getContainers?.Invoke()?.FindContainer(String.Empty, axis);
+            var isWidth = axis switch
+            {
+                ContainerCondition.Axes.Width => true,
+                ContainerCondition.Axes.Height => false,
+                _ => (axis == ContainerCondition.Axes.Inline) != (container?.IsVertical ?? IsVertical),
+            };
+            var size = isWidth ? container?.GetContentWidth() : container?.GetContentHeight();
+
+            if (size is null)
+            {
+                var viewport = isWidth ? _device.RenderWidth : _device.RenderHeight;
+                // a device without a size cannot resolve it, as for the viewport units
+                return viewport > 0 ? viewport : null;
+            }
+
+            return size;
+        }
+
+        private Boolean IsVertical
+        {
+            get
+            {
+                var declared = Properties is CssStyleDeclaration properties ? properties.GetDeclaration(PropertyNames.WritingMode)?.RawValue : null;
+                var mode = (declared is null or ICssSpecialValue ? InheritedValue(PropertyNames.WritingMode) : declared)?.CssText;
+                return ContainerScope.IsVerticalMode(mode);
+            }
+        }
 
         public Double ParentFontSize => ToPixels(InheritedValue(PropertyNames.FontSize)) ?? DefaultFontSize;
 

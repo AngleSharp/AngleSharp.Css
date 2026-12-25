@@ -126,7 +126,7 @@ namespace AngleSharp.Css
                 nodes.Push(ancestor);
             }
 
-            var conditional = styles is StyleCollection { HasConditions: true } collection ? collection : null;
+            var collection = styles as StyleCollection;
             var scope = default(ContainerScope);
 
             while (nodes.Count > 0)
@@ -134,12 +134,13 @@ namespace AngleSharp.Css
                 var node = nodes.Pop();
                 // the root of a shadow tree finds its host on its own
                 var parentScope = scope;
-                var conditions = conditional is not null ? new RuleConditions(node, conditional, parentScope is not null ? () => parentScope : null) : null;
-                parent = ComputeStyle(styles, node, parent, conditions);
+                var getParent = parentScope is not null ? () => parentScope : default(Func<ContainerScope?>);
+                var conditions = collection is { HasConditions: true } ? new RuleConditions(node, collection, getParent) : null;
+                parent = ComputeStyle(styles, node, parent, conditions, getParent);
 
-                if (conditional is not null)
+                if (collection is not null)
                 {
-                    scope = CreateScope(node, parent, conditional, parentScope);
+                    scope = CreateScope(node, parent, collection, parentScope);
                 }
             }
 
@@ -149,19 +150,24 @@ namespace AngleSharp.Css
         /// <summary>
         /// Computes the style of an element from its explicit style and the one of its parent.
         /// </summary>
-        private static ICssStyleDeclaration ComputeStyle(IStyleCollection styles, IElement node, ICssStyleDeclaration? parent, RuleConditions? conditions)
+        private static ICssStyleDeclaration ComputeStyle(IStyleCollection styles, IElement node, ICssStyleDeclaration? parent, RuleConditions? conditions, Func<ContainerScope?>? getParent = null)
         {
             // a shadow host is also styled by the :host rules of its shadow tree
             var explicitStyle = node is not IPseudoElement && node.ShadowRoot is { } shadowRoot && styles is StyleCollection &&
                 shadowRoot.GetStyleCollection(styles.Device) is StyleCollection shadowStyles
                 ? styles.ComputeHostStyle(shadowStyles, node, conditions)
                 : styles.ComputeExplicitStyle(node, null, out _, conditions);
-            return ComputeStyle(styles, node, parent, explicitStyle);
+            return ComputeStyle(styles, node, parent, explicitStyle, getParent);
         }
 
-        private static ICssStyleDeclaration ComputeStyle(IStyleCollection styles, IElement node, ICssStyleDeclaration? parent, ICssStyleDeclaration explicitStyle)
+        private static ICssStyleDeclaration ComputeStyle(IStyleCollection styles, IElement node, ICssStyleDeclaration? parent, ICssStyleDeclaration explicitStyle, Func<ContainerScope?>? getParent)
         {
-            var context = new CssComputeContext(styles.Device, node.Owner?.Context, explicitStyle, parent, (styles as StyleCollection)?.GetRegistrations());
+            if (getParent is null && styles is StyleCollection collection)
+            {
+                getParent = () => ComputeParentScope(node, collection);
+            }
+
+            var context = new CssComputeContext(styles.Device, node.Owner?.Context, explicitStyle, parent, (styles as StyleCollection)?.GetRegistrations(), getParent);
             return explicitStyle.PrepareComputedDeclarations(parent!, context).Compute(context).Blockify(node, parent);
         }
 
@@ -171,7 +177,7 @@ namespace AngleSharp.Css
         /// <summary>
         /// Computes the parent of the element (for the root of a shadow tree its host, for a
         /// pseudo-element the originating element) and its ancestors, which the conditions of
-        /// @container rules are evaluated against.
+        /// @container rules and the container units refer to.
         /// </summary>
         internal static ContainerScope? ComputeParentScope(IElement element, StyleCollection styles)
         {
@@ -202,7 +208,7 @@ namespace AngleSharp.Css
                 var node = nodes.Pop();
                 var parentScope = scope ?? ComputeParentScope(node, styles);
                 var conditions = styles.HasConditions ? new RuleConditions(node, styles, () => parentScope) : null;
-                scope = CreateScope(node, ComputeStyle(styles, node, parentScope?.Style, conditions), styles, parentScope);
+                scope = CreateScope(node, ComputeStyle(styles, node, parentScope?.Style, conditions, () => parentScope), styles, parentScope);
             }
 
             return scope!;
@@ -323,11 +329,12 @@ namespace AngleSharp.Css
         /// </summary>
         internal static ICssStyleDeclaration ComputeDeclarationsWithParent(this IStyleCollection styles, IElement element, ICssStyleDeclaration parentComputedStyle, ref ContainerScope? scope)
         {
-            var conditional = styles is StyleCollection { HasConditions: true } collection ? collection : null;
+            var collection = styles as StyleCollection;
             var parentScope = scope;
-            var conditions = conditional is not null ? new RuleConditions(element, conditional, parentScope is not null ? () => parentScope : null) : null;
-            var style = ComputeStyle(styles, element, parentComputedStyle, styles.ComputeExplicitStyle(element, null, out _, conditions));
-            scope = conditional is not null ? CreateScope(element, style, conditional, parentScope) : null;
+            var getParent = parentScope is not null ? () => parentScope : default(Func<ContainerScope?>);
+            var conditions = collection is { HasConditions: true } ? new RuleConditions(element, collection, getParent) : null;
+            var style = ComputeStyle(styles, element, parentComputedStyle, styles.ComputeExplicitStyle(element, null, out _, conditions), getParent);
+            scope = collection is not null ? CreateScope(element, style, collection, parentScope) : null;
             return style;
         }
 

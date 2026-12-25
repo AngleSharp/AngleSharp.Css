@@ -42,6 +42,12 @@ namespace AngleSharp.Css.Values
             "em", "ex", "cap", "ch", "ic", "lh", "rem", "rex", "rcap", "rch", "ric", "rlh",
         };
 
+        // these depend on the ancestors, but not on the font size as the ones above
+        private static readonly HashSet<String> ContainerUnits = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+        };
+
         private readonly String _text;
         private readonly Component[] _components;
 
@@ -231,15 +237,20 @@ namespace AngleSharp.Css.Values
         /// refer to custom properties or to the font of the element or the root.
         /// https://www.w3.org/TR/css-properties-values-api-1/#computationally-independent
         /// </summary>
-        public static Boolean IsComputationallyIndependent(String text) => !Contains(text, true);
+        public static Boolean IsComputationallyIndependent(String text) => !Contains(text, DependentUnits);
+
+        /// <summary>
+        /// Checks if the value refers to the query containers of the element.
+        /// </summary>
+        public static Boolean HasContainerUnits(String text) => Contains(text, ContainerUnits);
 
         /// <summary>
         /// Checks if the value refers to other values, i.e., contains var(), env(), or attr(),
         /// which are only substituted at computed-value time.
         /// </summary>
-        public static Boolean HasReferences(String text) => Contains(text, false);
+        public static Boolean HasReferences(String text) => Contains(text, null);
 
-        private static Boolean Contains(String text, Boolean dependentUnits)
+        private static Boolean Contains(String text, HashSet<String>? units)
         {
             var tokenizer = new CssTokenizer(new TextSource(text));
 
@@ -253,7 +264,7 @@ namespace AngleSharp.Css.Values
                         return false;
                     case CssTokenType.Function when IsReference(token.Data):
                         return true;
-                    case CssTokenType.Dimension when dependentUnits && DependentUnits.Contains(token.Data.CssUnit(out _)):
+                    case CssTokenType.Dimension when units is not null && units.Contains(token.Data.CssUnit(out _)):
                         return true;
                 }
             }

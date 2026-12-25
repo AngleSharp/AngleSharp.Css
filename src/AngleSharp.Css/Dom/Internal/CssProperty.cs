@@ -326,7 +326,7 @@ namespace AngleSharp.Css.Dom
 
         #region Compute Context
 
-        sealed class PropertyComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IRelativeComputeContext, ISubstitutingComputeContext
+        sealed class PropertyComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IRelativeComputeContext, ISubstitutingComputeContext, IContainerComputeContext
         {
             private readonly ICssComputeContext _parent;
             private readonly IValueConverter _converter;
@@ -401,6 +401,12 @@ namespace AngleSharp.Css.Dom
             {
                 Reads |= ReadInputs.Other;
                 return (_parent as IInheritingComputeContext)?.InheritedValue(name);
+            }
+
+            public Double? GetContainerSize(CssLengthValue.Unit unit)
+            {
+                Reads |= ReadInputs.Other;
+                return (_parent as IContainerComputeContext)?.GetContainerSize(unit);
             }
 
             private IFontComputeContext Fonts => _parent as IFontComputeContext;

@@ -95,7 +95,7 @@ namespace AngleSharp.Css.RenderTree
 
             _cascadedStyles.Clear();
             _renderedNodes.Clear();
-            _containerScopes = collection.HasConditions ? new ConcurrentDictionary<ElementRenderNode, ContainerScope>() : null;
+            _containerScopes = new ConcurrentDictionary<ElementRenderNode, ContainerScope>();
             _elementsMatched = 0;
             StylesComputed = 0;
             // the DOM does not change while the tree is built
@@ -354,7 +354,8 @@ namespace AngleSharp.Css.RenderTree
             // how the computed style changed since it was kept, which tells the children
             StyleDiff diff;
 
-            if (entry is not null && parentDiff is not null && (keptExplicit || RenderStyleCache.AreSame(entry.Explicit, explicitStyle)) &&
+            // the size of a container may change without a change of the parent's style
+            if (entry is { HasReadContainer: false } && parentDiff is not null && (keptExplicit || RenderStyleCache.AreSame(entry.Explicit, explicitStyle)) &&
                 RenderStyleCache.IsUnaffected(parentDiff, explicitStyle))
             {
                 computedStyle = RenderStyleCache.Reuse(entry);
@@ -368,13 +369,13 @@ namespace AngleSharp.Css.RenderTree
             else
             {
                 StylesComputed++;
-                var computeContext = new CssComputeContext(collection.Device, _context, explicitStyle, parentComputedStyle, collection.GetRegistrations());
+                var computeContext = CreateComputeContext(element, collection, parent, explicitStyle, parentComputedStyle);
                 computedStyle = explicitStyle.PrepareComputedDeclarations(parentComputedStyle!, computeContext).Compute(computeContext).Blockify(element);
                 diff = entry is not null ? RenderStyleCache.Compare(entry.Computed, computedStyle) : StyleDiff.All;
 
                 if (cacheable)
                 {
-                    cache!.Store(element, explicitStyle, computedStyle, isVolatile);
+                    cache!.Store(element, explicitStyle, computedStyle, isVolatile, computeContext.HasReadContainer);
                 }
             }
 
@@ -398,6 +399,14 @@ namespace AngleSharp.Css.RenderTree
         /// </summary>
         private RuleConditions? CreateConditions(IElement element, StyleCollection collection, ElementRenderNode? parent) =>
             collection.HasConditions ? new RuleConditions(element, collection, parent is not null ? () => GetScope(parent, collection) : null) : null;
+
+        /// <summary>
+        /// Creates the context to compute the style of an element below the given node in.
+        /// </summary>
+        private CssComputeContext CreateComputeContext(IElement element, StyleCollection collection, ElementRenderNode? parent, ICssStyleDeclaration explicitStyle, ICssStyleDeclaration? parentStyle) =>
+            new(collection.Device, _context, explicitStyle, parentStyle, collection.GetRegistrations(), () => parent is not null ?
+                GetScope(parent, collection) :
+                StyleCollectionExtensions.ComputeParentScope(element, collection));
 
         private ContainerScope GetScope(ElementRenderNode node, StyleCollection collection)
         {

@@ -74,17 +74,16 @@ namespace AngleSharp.Css.Dom
             }
         }
 
-        public Boolean IsVertical
-        {
-            get
-            {
-                var mode = Style.GetPropertyValue(PropertyNames.WritingMode);
-                return mode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase) || mode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase);
-            }
-        }
+        public Boolean IsVertical => IsVerticalMode(Style.GetPropertyValue(PropertyNames.WritingMode));
+
+        /// <summary>
+        /// Gets if the inline axis of the given writing mode is vertical.
+        /// </summary>
+        public static Boolean IsVerticalMode(String? mode) => mode is not null &&
+            (mode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase) || mode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase));
 
         private CssComputeContext Context => _context ??=
-            new CssComputeContext(_styles.Device, Element.Owner?.Context, Style, Parent?.Style, _styles.GetRegistrations());
+            new CssComputeContext(_styles.Device, Element.Owner?.Context, Style, Parent?.Style, _styles.GetRegistrations(), () => Parent);
 
         #endregion
 

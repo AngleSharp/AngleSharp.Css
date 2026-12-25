@@ -24,6 +24,7 @@ Released on Friday, December 25 2026.
 - Added support for `@layer`, `@scope`, `@container`, and `@starting-style` nested in style rules
 - Added support for declarations and `&` in `@scope` rules
 - Added evaluation of `@container` rules when computing styles, with size and `style()` queries
+- Added the container units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, and `cqmax`
 - Added `ICssContainerSizeProvider` for a layout to give the sizes of containers
 - Added `ComputeStartingStyle()` to compute the style with the `@starting-style` rules
 

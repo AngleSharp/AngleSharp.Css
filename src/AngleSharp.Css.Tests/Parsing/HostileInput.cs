@@ -396,6 +396,14 @@ namespace AngleSharp.Css.Tests.Parsing
         }
 
         [Test]
+        public void ContainerUnitsInEveryPropertyAreComputedInTime()
+        {
+            var css = "div, p { container-type: inline-size; font-size: 90cqh; " + String.Concat(Enumerable.Range(0, 500).Select(i => "@layer { margin-left: 1cqmin; padding-left: calc(1cqh + 1cqw) } ")) + "}";
+            var document = Run(() => ParseDocumentOnScreen("<!DOCTYPE html><style>" + css + "</style><body>" + Repeat("<div>", 60) + Repeat("<p>x</p>", 200)));
+            Run(() => document.DefaultView.Render());
+        }
+
+        [Test]
         public void WidthOfADeepContainerDoesNotOverflow()
         {
             var css = "div { container-type: inline-size; padding-left: 0.01px } @container (width > 1200px) { p { color: red } }";

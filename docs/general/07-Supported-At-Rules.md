@@ -24,7 +24,7 @@ This page documents the at-rules recognized by the AngleSharp.Css parser (`CssBu
 | `@page` | Paged Media | Parsed into `CssPageRule` with declaration block. | Selector validation is parser-tolerant depending on options (`IsToleratingInvalidSelectors`). |
 | `@font-face` | CSS Fonts | Parsed into `CssFontFaceRule`. | Descriptor handling is limited to a fixed subset in `ContainedProperties` (`font-family`, `src`, `font-style`, `font-weight`, `font-stretch`, `unicode-range`, `font-variant`). |
 | `@keyframes` | CSS Animations | Parsed into `CssKeyframesRule` with `CssKeyframeRule` children. | Keyframe content is declaration parsing only; semantic animation engine behavior is outside scope. |
-| `@container` | CSS Containment / Container Queries | Parsed into `CssContainerRule` with nested rules, which apply depending on the containers of an element, see [Container Queries](#container-queries). | Sizes that need a layout have to be given by the host. `scroll-state()` queries and container units (e.g. `cqw`) are not supported. |
+| `@container` | CSS Containment / Container Queries | Parsed into `CssContainerRule` with nested rules, which apply depending on the containers of an element, see [Container Queries](#container-queries). | Sizes that need a layout have to be given by the host. `scroll-state()` queries are not supported. |
 | `@layer` | CSS Cascade Layers | Parsed into `CssLayerRule` (statement and block forms). | Layer ordering semantics beyond parsed structure are not enforced by a rendering engine here. |
 | `@scope` | CSS Scoping | Parsed into `CssScopeRule` with nested rules. | Scope prelude is stored as text; advanced selector semantics depend on parser support. |
 | `@property` | CSS Properties and Values API | Parsed into `CssPropertyRule` (`Syntax`, `Inherits`, `InitialValue`, `IsValid`). Valid rules register the custom property: values are validated against the syntax and computed, the initial value and inheritance apply. | Registration follows the conditions of enclosing `@media` / `@supports` rules like style rules. Script can register custom properties with `CSS.registerProperty()` (`window.RegisterProperty(new PropertyDefinition { ... })`), which wins over `@property` for the same name. The registrations in effect are available as `ICssPropertyRegistration` via `document.GetRegisteredProperties()`, see [Typed OM](09-Typed-OM.md#registered-custom-properties). |
@@ -74,6 +74,8 @@ sealed class LayoutSizes : ICssContainerSizeProvider
 
 context.SetContainerSizeProvider(new LayoutSizes());
 ```
+
+The container units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`) refer to the nearest container for their axis. Without one they refer to the viewport, as in browsers, and also when the size of the container is not known.
 
 The sizes are read when styles are computed, so the document has to be rendered again after a layout changed them.
 

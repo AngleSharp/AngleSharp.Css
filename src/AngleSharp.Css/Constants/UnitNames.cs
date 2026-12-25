@@ -163,6 +163,36 @@ namespace AngleSharp.Css
         public static readonly String Dvmax = "dvmax";
 
         /// <summary>
+        /// The cqw unit (relative to the width of the query container).
+        /// </summary>
+        public static readonly String Cqw = "cqw";
+
+        /// <summary>
+        /// The cqh unit (relative to the height of the query container).
+        /// </summary>
+        public static readonly String Cqh = "cqh";
+
+        /// <summary>
+        /// The cqi unit (relative to the inline size of the query container).
+        /// </summary>
+        public static readonly String Cqi = "cqi";
+
+        /// <summary>
+        /// The cqb unit (relative to the block size of the query container).
+        /// </summary>
+        public static readonly String Cqb = "cqb";
+
+        /// <summary>
+        /// The cqmin unit (relative to the smaller one of cqi and cqb).
+        /// </summary>
+        public static readonly String Cqmin = "cqmin";
+
+        /// <summary>
+        /// The cqmax unit (relative to the larger one of cqi and cqb).
+        /// </summary>
+        public static readonly String Cqmax = "cqmax";
+
+        /// <summary>
         /// Dots per inch.
         /// </summary>
         public static readonly String Dpi = "dpi";
