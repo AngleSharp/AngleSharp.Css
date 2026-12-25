@@ -4,6 +4,7 @@ Released on TBD.
 
 - Fixed `color-mix()` and `light-dark()` recursing without a limit
 - Fixed looping over an invalid `font-synthesis` or `color-scheme` value
+- Fixed `font-synthesis` setting its longhands to the whole value
 
 # 1.6.1
 

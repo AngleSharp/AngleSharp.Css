@@ -1261,17 +1261,15 @@ namespace AngleSharp.Css
             CustomIdentConverter);
 
         /// <summary>
-        /// Represents a converter for the font-synthesis property (shorthand).
+        /// Represents a converter for the font-synthesis property (shorthand). Besides none, it
+        /// gives a tuple with the weight, style, and small-caps keywords, null where missing.
         /// </summary>
         public static readonly IValueConverter FontSynthesisConverter = Or(
             Assign(CssKeywords.None, CssKeywords.None),
             WithAny(
-                Or(
-                    Assign(CssKeywords.Weight, CssKeywords.Weight),
-                    Assign(CssKeywords.Style, CssKeywords.Style),
-                    Assign(CssKeywords.SmallCaps, CssKeywords.SmallCaps)
-                )
-            ).Many());
+                Assign(CssKeywords.Weight, CssKeywords.Weight),
+                Assign(CssKeywords.Style, CssKeywords.Style),
+                Assign(CssKeywords.SmallCaps, CssKeywords.SmallCaps)));
 
         /// <summary>
         /// Represents a converter for the font-synthesis-weight property.
