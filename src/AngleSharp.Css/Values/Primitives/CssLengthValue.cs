@@ -345,7 +345,7 @@ namespace AngleSharp.Css.Values
         /// <returns>A valid CSS unit or None.</returns>
         public static Unit GetUnit(String s)
         {
-            return s switch
+            return s?.ToAsciiLower() switch
             {
                 "ch" => Unit.Ch,
                 "cm" => Unit.Cm,

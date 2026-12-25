@@ -107,7 +107,7 @@ namespace AngleSharp.Css.TypedOm
                 return String.Empty;
             }
 
-            var lower = unit.ToLowerInvariant();
+            var lower = unit.ToAsciiLower();
             return lower == "%" ? Percent : lower;
         }
 

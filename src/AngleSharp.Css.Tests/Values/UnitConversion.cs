@@ -1,8 +1,10 @@
 namespace AngleSharp.Css.Tests.Values
 {
+    using AngleSharp.Css.Dom;
     using AngleSharp.Css.Values;
     using NUnit.Framework;
     using System;
+    using static CssConstructionFunctions;
 
     [TestFixture]
     public class UnitConversionTests
@@ -285,6 +287,53 @@ namespace AngleSharp.Css.Tests.Values
             var v = default(CssAngleValue);
             var r = CssAngleValue.TryParse(s, out v);
             Assert.IsFalse(r);
+        }
+
+        [TestCase("width", "400PX", "400px")]
+        [TestCase("width", "1.5Em", "1.5em")]
+        [TestCase("width", "1E1EM", "10em")]
+        [TestCase("width", "10CqMin", "10cqmin")]
+        [TestCase("width", "4\\000050X", "4px")]
+        [TestCase("width", "calc(1PX + 2Px)", "calc(1px + 2px)")]
+        [TestCase("transition-duration", "200MS", "200ms")]
+        [TestCase("transition-duration", "2S", "2s")]
+        [TestCase("transform", "rotate(45DEG)", "rotate(45deg)")]
+        [TestCase("grid-template-columns", "1FR 20PX", "1fr 20px")]
+        public void UnitsInDeclarationsAreCaseInsensitive(String name, String value, String expected)
+        {
+            var sheet = ParseStyleSheet($"a {{ {name}: {value} }}");
+            var rule = (ICssStyleRule)sheet.Rules[0];
+            Assert.AreEqual(expected, rule.Style.GetPropertyValue(name));
+        }
+
+        [Test]
+        public void UnitsInMediaQueriesAreCaseInsensitive()
+        {
+            var sheet = ParseStyleSheet("@media (min-width: 400PX) and (min-resolution: 2DPPX) { }");
+            var rule = (ICssMediaRule)sheet.Rules[0];
+            Assert.AreEqual("(min-width: 400px) and (min-resolution: 2dppx)", rule.Media.MediaText);
+        }
+
+        [TestCase("hz", CssFrequencyValue.Unit.Hz)]
+        [TestCase("Hz", CssFrequencyValue.Unit.Hz)]
+        [TestCase("kHz", CssFrequencyValue.Unit.Khz)]
+        [TestCase("KHZ", CssFrequencyValue.Unit.Khz)]
+        [TestCase("\u212AHz", CssFrequencyValue.Unit.None)]
+        [TestCase(null, CssFrequencyValue.Unit.None)]
+        public void FrequencyUnitsAreAsciiCaseInsensitive(String unit, CssFrequencyValue.Unit expected)
+        {
+            Assert.AreEqual(expected, CssFrequencyValue.GetUnit(unit));
+        }
+
+        [Test]
+        public void UnitsAreCaseInsensitiveWhenParsingValues()
+        {
+            Assert.IsTrue(CssLengthValue.TryParse("12PX", out var length));
+            Assert.AreEqual("12px", length.CssText);
+            Assert.IsTrue(CssAngleValue.TryParse("12Turn", out var angle));
+            Assert.AreEqual("12turn", angle.CssText);
+            Assert.IsTrue(CssResolutionValue.TryParse("2X", out var resolution));
+            Assert.AreEqual(CssResolutionValue.Unit.X, resolution.Type);
         }
     }
 }

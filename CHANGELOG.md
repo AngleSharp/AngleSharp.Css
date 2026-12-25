@@ -20,6 +20,7 @@ Released on Friday, December 25 2026.
 - Fixed nested selectors starting with a tag name (e.g. `.a { p { ... } }`) or a combinator (e.g. `.a { > p { ... } }`)
 - Fixed a list of nested selectors (e.g. `.b, & > .c`) matching outside of the parent
 - Fixed unknown at-rules in a style rule dropping the declaration after them
+- Fixed units being case-sensitive
 - Fixed `@media` in a `@scope` rule ignoring the scope
 - Added support for `@layer`, `@scope`, `@container`, and `@starting-style` nested in style rules
 - Added support for declarations and `&` in `@scope` rules
