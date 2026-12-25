@@ -48,6 +48,10 @@ namespace AngleSharp.Css.Values
             "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
         };
 
+        private static readonly HashSet<String> LineHeightUnits = new(StringComparer.OrdinalIgnoreCase) { "lh" };
+
+        private static readonly HashSet<String> RootLineHeightUnits = new(StringComparer.OrdinalIgnoreCase) { "lh", "rlh" };
+
         private readonly String _text;
         private readonly Component[] _components;
 
@@ -243,6 +247,12 @@ namespace AngleSharp.Css.Values
         /// Checks if the value refers to the query containers of the element.
         /// </summary>
         public static Boolean HasContainerUnits(String text) => Contains(text, ContainerUnits);
+
+        /// <summary>
+        /// Checks if the value refers to the line height of the element, which on the root
+        /// element is also the one rlh refers to.
+        /// </summary>
+        public static Boolean HasLineHeightUnits(String text, Boolean isRoot) => Contains(text, isRoot ? RootLineHeightUnits : LineHeightUnits);
 
         /// <summary>
         /// Checks if the value refers to other values, i.e., contains var(), env(), or attr(),

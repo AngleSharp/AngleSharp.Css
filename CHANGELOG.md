@@ -21,11 +21,14 @@ Released on Friday, December 25 2026.
 - Fixed a list of nested selectors (e.g. `.b, & > .c`) matching outside of the parent
 - Fixed unknown at-rules in a style rule dropping the declaration after them
 - Fixed units being case-sensitive
+- Fixed units with a short escape
+- Fixed concurrent reads of `SpecifiedStyle` crashing
 - Fixed `@media` in a `@scope` rule ignoring the scope
 - Added support for `@layer`, `@scope`, `@container`, and `@starting-style` nested in style rules
 - Added support for declarations and `&` in `@scope` rules
 - Added evaluation of `@container` rules when computing styles, with size and `style()` queries
 - Added the container units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, and `cqmax`
+- Added the missing length units, e.g., `q`, `lh`, `rlh`, `cap`, `ic`, `vi`, and `vb`
 - Added `ICssContainerSizeProvider` for a layout to give the sizes of containers
 - Added `ComputeStartingStyle()` to compute the style with the `@starting-style` rules
 

@@ -46,6 +46,86 @@ namespace AngleSharp.Css.Tests.Styling
             Assert.AreEqual(expected, Computed($"<div style=\"font-size: 20px\"><p id=target style=\"{declarations}\">x</p></div>", property));
         }
 
+        // the metrics of the font are not known: 1ex = 1ch = 0.5em, 1cap = 0.7em, 1ic = 1em
+        [TestCase("width: 2ic", "width", "40px")]
+        [TestCase("width: 10cap", "width", "140px")]
+        [TestCase("width: 2ric", "width", "20px")]
+        [TestCase("width: 2rex", "width", "10px")]
+        [TestCase("width: 2rch", "width", "10px")]
+        [TestCase("width: 10rcap", "width", "70px")]
+        // a number is inherited as such, i.e., multiplied with the font size of the element
+        [TestCase("width: 2lh", "width", "60px")]
+        [TestCase("font-size: 10px; width: 2lh", "width", "30px")]
+        [TestCase("line-height: 7px; width: 2lh", "width", "14px")]
+        [TestCase("line-height: 200%; width: 2lh", "width", "80px")]
+        [TestCase("line-height: calc(1 + 1); width: 2lh", "width", "80px")]
+        [TestCase("line-height: normal; width: 1lh", "width", "24px")]
+        [TestCase("line-height: normal; font-size: 10px; width: 1lh", "width", "12px")]
+        [TestCase("line-height: initial; width: 1lh", "width", "24px")]
+        [TestCase("line-height: inherit; width: 1lh", "width", "30px")]
+        [TestCase("font: 10px/3 serif; width: 1lh", "width", "30px")]
+        [TestCase("--l: 3; line-height: var(--l); width: 1lh", "width", "60px")]
+        [TestCase("--f: 10px/3 serif; font: var(--f); width: 1lh", "width", "30px")]
+        [TestCase("width: calc(1lh + 1px)", "width", "31px")]
+        [TestCase("width: 2rlh", "width", "40px")]
+        // in these lh refers to the parent
+        [TestCase("font-size: 1lh", "font-size", "30px")]
+        [TestCase("font-size: 10px; line-height: 2lh", "line-height", "60px")]
+        [TestCase("line-height: 2rlh", "line-height", "40px")]
+        public void FontRelativeUnits(string declarations, string property, string expected)
+        {
+            Assert.AreEqual(expected, Computed($"<html style=\"font-size: 10px; line-height: 2\"><div style=\"font-size: 20px; line-height: 1.5\"><p id=target style=\"{declarations}\">x</p></div></html>", property));
+        }
+
+        // on the root these refer to the initial values, i.e., 16px and normal
+        [TestCase("font-size: 10lh", "font-size", "192px")]
+        [TestCase("line-height: 10lh", "line-height", "192px")]
+        [TestCase("line-height: 10rlh", "line-height", "192px")]
+        [TestCase("line-height: 10px; width: 2rlh", "width", "20px")]
+        public void LineHeightUnitsOnTheRoot(string declarations, string property, string expected)
+        {
+            Assert.AreEqual(expected, Computed($"<html id=target style=\"{declarations}\"></html>", property));
+        }
+
+        [TestCase("horizontal-tb", "10vi", "40px")]
+        [TestCase("horizontal-tb", "10vb", "30px")]
+        [TestCase("vertical-rl", "10vi", "30px")]
+        [TestCase("vertical-rl", "10svi", "30px")]
+        [TestCase("vertical-rl", "10vb", "40px")]
+        [TestCase("vertical-rl", "10dvb", "40px")]
+        [TestCase("vertical-rl", "10vw", "40px")]
+        [TestCase("var(--w); --w: vertical-rl", "10vi", "30px")]
+        public void LogicalViewportUnitsFollowTheWritingModeOfTheRoot(string mode, string length, string expected)
+        {
+            Assert.AreEqual(expected, Computed($"<html style=\"writing-mode: {mode}\"><p id=target style=\"writing-mode: horizontal-tb; width: {length}\">x</p></html>", "width"));
+        }
+
+        // a registered custom property is computed, i.e., one with lh depends on the line height
+        [TestCase("--x: 2lh; line-height: 10px; width: var(--x)", "width", "20px")]
+        [TestCase("--x: 2lh; line-height: var(--x)", "line-height", "normal")]
+        [TestCase("--x: 2lh; line-height: var(--x, 5px)", "line-height", "5px")]
+        [TestCase("--x: 2lh; line-height: var(--x, 5px); width: var(--x)", "width", "10px")]
+        [TestCase("--x: 2lh; --y: var(--x); line-height: var(--y); width: var(--x)", "width", null)]
+        [TestCase("--x: 2lh; font-size: var(--x, 10px); line-height: 2; width: var(--x)", "width", "40px")]
+        [TestCase("--x: 2lh; font: 10px/var(--x) serif; width: var(--x)", "width", null)]
+        [TestCase("--x: 2rlh; line-height: var(--x, 5px)", "line-height", "38.4px")]
+        public void RegisteredPropertiesWithLineHeightUnitsDoNotRecurse(string declarations, string property, string expected)
+        {
+            var computed = Computed("<style>@property --x { syntax: '<length>'; inherits: false; initial-value: 0px }</style>" +
+                $"<p id=target style=\"{declarations}\">x</p>", property);
+
+            if (expected is not null)
+            {
+                Assert.AreEqual(expected, computed);
+            }
+        }
+
+        [Test]
+        public void RegisteredPropertyWithRootLineHeightOnTheRootDoesNotRecurse()
+        {
+            Assert.AreEqual("5px", Computed("<html id=target style=\"--x: 2rlh; line-height: var(--x, 5px)\"><style>@property --x { syntax: '<length>'; inherits: false; initial-value: 0px }</style></html>", "line-height"));
+        }
+
         [Test]
         public void RemResolvesAgainstTheRootFontSize()
         {

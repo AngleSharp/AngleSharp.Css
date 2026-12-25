@@ -163,7 +163,8 @@ namespace AngleSharp.Css.RenderTree
                 specified = pending.Pop().BuildSpecifiedStyles();
             }
 
-            return specified!;
+            // nothing was missing if another thread built the style after the check above
+            return specified ?? Volatile.Read(ref _specified)!;
         }
 
         private SpecifiedStyles BuildSpecifiedStyles()

@@ -386,7 +386,7 @@ namespace AngleSharp.Css.Dom
             public ICssValue Resolve(String name)
             {
                 Reads |= ReadInputs.Other;
-                return _parent is CssComputeContext context && _name.Is(PropertyNames.FontSize) ? context.ResolveForFontSize(name) : _parent.Resolve(name);
+                return _parent is CssComputeContext context ? context.ResolveFor(_name, name) : _parent.Resolve(name);
             }
 
             public String Substitute(CssVariableValue value, String propertyName)
@@ -428,6 +428,36 @@ namespace AngleSharp.Css.Dom
                     return ReadRootFontSize = GetRootFontSize(Fonts, _name);
                 }
             }
+
+            // lh in font-size and line-height refers to the parent, everywhere else to the element
+            public Double? LineHeight
+            {
+                get
+                {
+                    Reads |= ReadInputs.Other;
+                    return AffectsLineHeight ? Fonts?.ParentLineHeight : Fonts?.LineHeight;
+                }
+            }
+
+            public Double? RootLineHeight
+            {
+                get
+                {
+                    Reads |= ReadInputs.Other;
+                    return AffectsLineHeight ? Fonts?.LineHeightRlhBase : Fonts?.RootLineHeight;
+                }
+            }
+
+            public Boolean IsRootVertical
+            {
+                get
+                {
+                    Reads |= ReadInputs.Other;
+                    return Fonts?.IsRootVertical ?? false;
+                }
+            }
+
+            private Boolean AffectsLineHeight => _name.Is(PropertyNames.FontSize) || _name.Is(PropertyNames.LineHeight);
 
             public Boolean KeepsPercentages
             {

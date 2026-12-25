@@ -101,6 +101,8 @@ namespace AngleSharp.Css.Dom
             _forced = source._forced;
             _context = source._context;
             RootFontSize = source.RootFontSize;
+            RootLineHeight = source.RootLineHeight;
+            IsRootVertical = source.IsRootVertical;
         }
 
         #endregion
@@ -155,6 +157,17 @@ namespace AngleSharp.Css.Dom
         /// along from computed style to computed style to resolve rem units.
         /// </summary>
         internal Double? RootFontSize { get; set; }
+
+        /// <summary>
+        /// Gets or sets the line height (in px) of the root element, carried along for rlh units.
+        /// </summary>
+        internal Double? RootLineHeight { get; set; }
+
+        /// <summary>
+        /// Gets or sets if the inline axis of the root element is vertical, carried along for
+        /// the vi and vb units.
+        /// </summary>
+        internal Boolean IsRootVertical { get; set; }
 
         /// <summary>
         /// Gets the browsing context of the declarations, if any.

@@ -13,11 +13,13 @@ namespace AngleSharp.Css.Values
         private readonly ICssProperties? _parent;
         private readonly Func<ContainerScope?>? _getContainers;
         private Double? _fontSize;
+        private Double? _lineHeight;
         private Double? _containerInline;
         private Double? _containerBlock;
-        // the font size may resolve a custom property differently (see ResolveForFontSize)
+        // the font size and the line height may resolve a custom property differently (see ResolveFor)
         private CssSubstitutionBudget? _budget;
         private CssSubstitutionBudget? _fontSizeBudget;
+        private CssSubstitutionBudget? _lineHeightBudget;
 
         public CssComputeContext(IRenderDevice device, IBrowsingContext? context, ICssProperties properties, ICssProperties? parent = null, CssPropertyRegistry? registry = null, Func<ContainerScope?>? getContainers = null)
         {
@@ -49,10 +51,18 @@ namespace AngleSharp.Css.Values
         public ICssValue? Resolve(String name) => _variables?.Resolve(name);
 
         /// <summary>
-        /// Resolves a custom property for the font size of the element, see
-        /// CssCustomPropertyResolver.ResolveForFontSize.
+        /// Resolves a custom property for the given property of the element. The font size and
+        /// the line height cannot use one that depends on them, see
+        /// CssCustomPropertyResolver.ResolveForFontSize and ResolveForLineHeight.
         /// </summary>
-        internal ICssValue? ResolveForFontSize(String name) => _variables?.ResolveForFontSize(name);
+        internal ICssValue? ResolveFor(String propertyName, String name) =>
+            propertyName.Is(PropertyNames.FontSize) ? ResolveForFontSize(name) :
+            propertyName.Is(PropertyNames.LineHeight) ? ResolveForLineHeight(name) :
+            Resolve(name);
+
+        private ICssValue? ResolveForFontSize(String name) => _variables?.ResolveForFontSize(name);
+
+        private ICssValue? ResolveForLineHeight(String name) => _variables?.ResolveForLineHeight(name);
 
         public String? Substitute(CssVariableValue value, String propertyName)
         {
@@ -64,6 +74,8 @@ namespace AngleSharp.Css.Values
 
             return propertyName.Is(PropertyNames.FontSize) ?
                 (_fontSizeBudget ??= new CssSubstitutionBudget()).Substitute(value, ResolveForFontSize) :
+                propertyName.Is(PropertyNames.LineHeight) ?
+                (_lineHeightBudget ??= new CssSubstitutionBudget()).Substitute(value, ResolveForLineHeight) :
                 (_budget ??= new CssSubstitutionBudget()).Substitute(value, Resolve);
         }
 
@@ -127,7 +139,7 @@ namespace AngleSharp.Css.Values
         {
             get
             {
-                var declared = Properties is CssStyleDeclaration properties ? properties.GetDeclaration(PropertyNames.WritingMode)?.RawValue : null;
+                var declared = Properties is CssStyleDeclaration properties ? properties.GetDeclaration(PropertyNames.WritingMode)?.Compute(this).RawValue : null;
                 var mode = (declared is null or ICssSpecialValue ? InheritedValue(PropertyNames.WritingMode) : declared)?.CssText;
                 return ContainerScope.IsVerticalMode(mode);
             }
@@ -157,6 +169,44 @@ namespace AngleSharp.Css.Values
 
         // rem in the font-size of the root refers to the initial font size (CSS Values 4, 6.1.1)
         public Double FontSizeRemBase => _parent is null ? DefaultFontSize : RootFontSize;
+
+        public Double ParentLineHeight => ToLineHeight(InheritedValue(PropertyNames.LineHeight), ParentFontSize) ?? CssLengthValue.NormalLineHeight * ParentFontSize;
+
+        public Double LineHeight
+        {
+            get
+            {
+                if (!_lineHeight.HasValue)
+                {
+                    var declared = Properties is CssStyleDeclaration properties
+                        ? properties.GetDeclaration(PropertyNames.LineHeight)
+                        : Properties.FirstOrDefault(m => m.Name == PropertyNames.LineHeight);
+                    // an inherited number is multiplied with the font size of this element
+                    _lineHeight = ToLineHeight(declared?.Compute(this).RawValue, FontSize) ??
+                        ToLineHeight(InheritedValue(PropertyNames.LineHeight), FontSize) ??
+                        CssLengthValue.NormalLineHeight * FontSize;
+                }
+
+                return _lineHeight.Value;
+            }
+        }
+
+        public Double RootLineHeight => _parent is null ? LineHeight : (_parent as CssStyleDeclaration)?.RootLineHeight ?? CssLengthValue.NormalLineHeight * DefaultFontSize;
+
+        // as for rem, on the root itself they refer to the initial values
+        public Double LineHeightRlhBase => _parent is null ? CssLengthValue.NormalLineHeight * DefaultFontSize : RootLineHeight;
+
+        public Boolean IsRootVertical => _parent is null ? IsVertical : (_parent as CssStyleDeclaration)?.IsRootVertical ?? false;
+
+        private static Double? ToLineHeight(ICssValue? value, Double fontSize) => value switch
+        {
+            CssInitialValue => CssLengthValue.NormalLineHeight * fontSize,
+            CssConstantValue<CssLengthValue> constant => ToLineHeight(constant.Value, fontSize),
+            CssLengthValue length when Double.IsNaN(length.Value) => CssLengthValue.NormalLineHeight * fontSize,
+            CssLengthValue { Type: CssLengthValue.Unit.None } number => number.Value * fontSize,
+            CssNumberValue number => number.Value * fontSize,
+            _ => ToPixels(value),
+        };
 
         private Double DefaultFontSize => _device.FontSize > 0 ? _device.FontSize : 16.0;
 

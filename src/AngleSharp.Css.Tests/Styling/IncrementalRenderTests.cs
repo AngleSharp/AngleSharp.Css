@@ -36,7 +36,7 @@ namespace AngleSharp.Css.Tests.Styling
             #pop:popover-open + span { color: coral } dialog:modal ~ span { color: gold }
             .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }
             .cq { container-type: inline-size; width: 400px } @container (width > 300px) { .ci { color: teal } }
-            .cu { padding-left: 10cqw } .ci { @container style(--mode: on) { margin-left: 5px } } .cl { color: red; b { color: blue } color: tomato }";
+            .lh { width: 2lh; height: 2rlh; margin-top: 10vi } .cu { padding-left: 10cqw } .ci { @container style(--mode: on) { margin-left: 5px } } .cl { color: red; b { color: blue } color: tomato }";
 
         private const String Body = @"
             <div id=root class=root>
@@ -61,6 +61,7 @@ namespace AngleSharp.Css.Tests.Styling
               <div class=fw><a id=fa href='#f'>f</a><span id=afterfa>a</span></div>
               <a id=ln><b id=lnb>b</b></a>
               <div id=cq class=cq><p id=cp><span class=ci id=ci>c</span><i><u class=cu id=cu>c</u></i></p></div><div id=cl>c</div>
+              <div id=lhp><span class=lh id=lh>l</span></div>
             </div>";
 
         private static IEnumerable<TestCaseData> Changes()
@@ -80,6 +81,9 @@ namespace AngleSharp.Css.Tests.Styling
             yield return Change("class of a rule in a nested layer", d => E(d, "gk").ClassList.Remove("gk"));
             yield return Change("class of a nested scope", d => E(d, "sc").ClassList.Remove("sc"));
             yield return Change("class of a nested rule", d => E(d, "m").ClassList.Remove("m"));
+            yield return Change("line height of a parent", d => E(d, "lhp").GetStyle().SetProperty("line-height", "30px"));
+            yield return Change("line height of the root", d => d.DocumentElement.SetAttribute("style", "line-height: 40px"));
+            yield return Change("writing mode of the root", d => d.DocumentElement.SetAttribute("style", "writing-mode: vertical-rl"));
             yield return Change("size of a container", d => E(d, "cq").GetStyle().SetProperty("width", "200px"));
             yield return Change("type of a container", d => E(d, "cq").ClassList.Remove("cq"));
             yield return Change("custom property of a style query", d => E(d, "cq").GetStyle().SetProperty("--mode", "on"));

@@ -162,7 +162,8 @@ namespace AngleSharp.Css.RenderTree
         public static StyleDiff Compare(ICssStyleDeclaration former, ICssStyleDeclaration current)
         {
             if (former is not CssStyleDeclaration old || current is not CssStyleDeclaration now ||
-                old.RootFontSize != now.RootFontSize || !old.InheritsLike(now))
+                old.RootFontSize != now.RootFontSize || old.RootLineHeight != now.RootLineHeight ||
+                old.IsRootVertical != now.IsRootVertical || !old.InheritsLike(now))
             {
                 return StyleDiff.All;
             }

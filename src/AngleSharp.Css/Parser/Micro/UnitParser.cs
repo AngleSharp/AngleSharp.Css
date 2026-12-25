@@ -525,7 +525,6 @@ namespace AngleSharp.Css.Parser
                 }
                 else if (source.IsValidEscape())
                 {
-                    source.Next();
                     buffer.Append(source.ConsumeEscape());
                 }
                 else
