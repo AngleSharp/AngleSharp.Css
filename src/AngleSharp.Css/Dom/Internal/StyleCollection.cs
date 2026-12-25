@@ -232,7 +232,7 @@ namespace AngleSharp.Css.Dom
                 }
             }
 
-            root.AssignRanks(0);
+            root.AssignRanks();
         }
 
         /// <summary>
@@ -388,15 +388,32 @@ namespace AngleSharp.Css.Dom
                 return layer;
             }
 
-            public Int32 AssignRanks(Int32 next)
+            /// <summary>
+            /// Ranks the layers below this one, each after its own sub-layers, and this one last.
+            /// A name such as a.b.c nests once per part, i.e., this must not recurse.
+            /// </summary>
+            public void AssignRanks()
             {
-                foreach (var child in _children)
-                {
-                    next = child.AssignRanks(next);
-                }
+                var next = 0;
+                var open = new Stack<KeyValuePair<Layer, Int32>>();
+                open.Push(new KeyValuePair<Layer, Int32>(this, 0));
 
-                Rank = next;
-                return next + 1;
+                while (open.Count > 0)
+                {
+                    var current = open.Pop();
+                    var layer = current.Key;
+                    var index = current.Value;
+
+                    if (index < layer._children.Count)
+                    {
+                        open.Push(new KeyValuePair<Layer, Int32>(layer, index + 1));
+                        open.Push(new KeyValuePair<Layer, Int32>(layer._children[index], 0));
+                    }
+                    else
+                    {
+                        layer.Rank = next++;
+                    }
+                }
             }
         }
 

@@ -15,6 +15,10 @@ namespace AngleSharp.Css.Values
         // Bound expansion of small, exponentially growing variable definitions.
         internal const Int32 MaxSubstitutionLength = 1024 * 1024;
 
+        // The same for all custom properties of an element together, as each of them may refer to
+        // the same long one.
+        internal const Int32 MaxTotalSubstitutionLength = 4 * MaxSubstitutionLength;
+
         private readonly List<CssToken> _tokens = new();
         private readonly Dictionary<Int32, Reference> _references = new();
 
@@ -112,7 +116,12 @@ namespace AngleSharp.Css.Values
             }
         }
 
-        public String? Substitute(Func<String, ICssValue?> resolve)
+        public String? Substitute(Func<String, ICssValue?> resolve) => Substitute(resolve, MaxSubstitutionLength);
+
+        /// <summary>
+        /// Substitutes the references, which fails if the result is longer than the given length.
+        /// </summary>
+        public String? Substitute(Func<String, ICssValue?> resolve, Int32 maxLength)
         {
             if (!IsValid)
             {
@@ -130,7 +139,7 @@ namespace AngleSharp.Css.Values
             result.Clear();
             Stack<Int32>? fallbacks = null;
             var cursor = 0;
-            var text = Substitute(resolve, result, ref fallbacks, ref cursor);
+            var text = Substitute(resolve, maxLength, result, ref fallbacks, ref cursor);
             t_builder = result.Capacity <= MaxPooledCapacity ? result : null;
             return text;
         }
@@ -141,13 +150,13 @@ namespace AngleSharp.Css.Values
 
         private const Int32 MaxPooledCapacity = 4096;
 
-        private String? Substitute(Func<String, ICssValue?> resolve, StringBuilder result, ref Stack<Int32>? fallbacks, ref Int32 cursor)
+        private String? Substitute(Func<String, ICssValue?> resolve, Int32 maxLength, StringBuilder result, ref Stack<Int32>? fallbacks, ref Int32 cursor)
         {
             for (var i = 0; i < _tokens.Count; i++)
             {
                 if (fallbacks is { Count: > 0 } && fallbacks.Peek() == i)
                 {
-                    if (!Append(result, cursor, Offset(i)) || !Separate(result, CharAt(EndOffset(i))))
+                    if (!Append(result, maxLength, cursor, Offset(i)) || !Separate(result, maxLength, CharAt(EndOffset(i))))
                     {
                         return null;
                     }
@@ -157,7 +166,7 @@ namespace AngleSharp.Css.Values
                 }
                 else if (_references.TryGetValue(i, out var reference))
                 {
-                    if (!Append(result, cursor, Offset(i)))
+                    if (!Append(result, maxLength, cursor, Offset(i)))
                     {
                         return null;
                     }
@@ -168,7 +177,7 @@ namespace AngleSharp.Css.Values
                     {
                         var text = value.CssText;
 
-                        if (!Separate(result, text.Length > 0 ? text[0] : Symbols.EndOfFile) || text.Length > MaxSubstitutionLength - result.Length)
+                        if (!Separate(result, maxLength, text.Length > 0 ? text[0] : Symbols.EndOfFile) || text.Length > maxLength - result.Length)
                         {
                             return null;
                         }
@@ -177,7 +186,7 @@ namespace AngleSharp.Css.Values
                         cursor = EndOffset(reference.End);
                         i = reference.End;
 
-                        if (!Separate(result, CharAt(cursor)))
+                        if (!Separate(result, maxLength, CharAt(cursor)))
                         {
                             return null;
                         }
@@ -186,7 +195,7 @@ namespace AngleSharp.Css.Values
                     {
                         cursor = Offset(reference.Fallback - 1) + 1;
 
-                        if (!Separate(result, CharAt(cursor)))
+                        if (!Separate(result, maxLength, CharAt(cursor)))
                         {
                             return null;
                         }
@@ -201,14 +210,14 @@ namespace AngleSharp.Css.Values
                 }
             }
 
-            return Append(result, cursor, Text.Length) ? result.ToString().Trim() : null;
+            return Append(result, maxLength, cursor, Text.Length) ? result.ToString().Trim() : null;
         }
 
-        private Boolean Append(StringBuilder result, Int32 start, Int32 end)
+        private Boolean Append(StringBuilder result, Int32 maxLength, Int32 start, Int32 end)
         {
             var length = end - start;
 
-            if (length > MaxSubstitutionLength - result.Length)
+            if (length > maxLength - result.Length)
             {
                 return false;
             }
@@ -217,11 +226,11 @@ namespace AngleSharp.Css.Values
             return true;
         }
 
-        private static Boolean Separate(StringBuilder result, Char next)
+        private static Boolean Separate(StringBuilder result, Int32 maxLength, Char next)
         {
             if (result.Length > 0 && WouldMerge(result[result.Length - 1], next))
             {
-                if (result.Length > MaxSubstitutionLength - 4)
+                if (result.Length > maxLength - 4)
                 {
                     return false;
                 }

@@ -479,7 +479,14 @@ namespace AngleSharp.Css
                 matches.Add(new RuleMatch(rule, isDefault, layerRank, specificity, matches.Count));
             }
 
-            MapNestedPriorities(rule.Rules, element, scope, device, isDefault, layerRank, matches);
+            if (rule.Rules.Length > 0)
+            {
+                // the nested rules ask for the same matches of the rules they are nested in
+                using (NestedMatches.Begin())
+                {
+                    MapNestedPriorities(rule.Rules, element, scope, device, isDefault, layerRank, matches);
+                }
+            }
         }
 
         private static void MapNestedPriorities(ICssRuleList subRules, IElement element, IElement? scope, IRenderDevice? device, Boolean isDefault, Int32 layerRank, List<RuleMatch> matches)

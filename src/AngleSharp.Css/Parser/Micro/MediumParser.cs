@@ -94,6 +94,8 @@ namespace AngleSharp.Css.Parser
 
                 if (medium is not null)
                 {
+                    var features = new List<IMediaFeature>(medium.Features);
+
                     do
                     {
                         source.SkipSpacesAndComments();
@@ -104,9 +106,11 @@ namespace AngleSharp.Css.Parser
                             break;
                         }
 
-                        medium = new CssMedium(medium.Type, medium.IsInverse, medium.IsExclusive, medium.Features.Concat(other.Features), medium.Connector);
+                        features.AddRange(other.Features);
                     }
                     while (!source.IsDone);
+
+                    medium = new CssMedium(medium.Type, medium.IsInverse, medium.IsExclusive, features, medium.Connector);
                 }
             }
 
@@ -176,12 +180,12 @@ namespace AngleSharp.Css.Parser
 
             if (part is not null)
             {
-                var features = Enumerable.Empty<IMediaFeature>();
+                var features = new List<IMediaFeature>();
 
                 while (part is not null)
                 {
                     source.SkipSpacesAndComments();
-                    features = features.Concat(part.Features);
+                    features.AddRange(part.Features);
                     part = source.ParseMediaConnector(connector, depth);
                 }
 

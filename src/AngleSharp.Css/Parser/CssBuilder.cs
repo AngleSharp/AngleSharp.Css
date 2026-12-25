@@ -8,6 +8,7 @@ namespace AngleSharp.Css.Parser
     using AngleSharp.Text;
     using System;
     using System.Collections.Generic;
+    using System.Text;
     using System.Text.RegularExpressions;
 
     /// <summary>
@@ -539,11 +540,19 @@ namespace AngleSharp.Css.Parser
             // a ';' does not end the prelude of a rule outside of declarations (CSS Syntax 3,
             // consume a qualified rule), it is part of its (then invalid) selector, e.g. of the
             // rule after "a { color: red; };", which must not apply
-            while (current.Type == CssTokenType.Semicolon)
+            if (current.Type == CssTokenType.Semicolon)
             {
-                var next = NextToken();
-                selectorText = String.Concat(selectorText, ";", GetArgument(ref next));
-                current = next;
+                var prelude = StringBuilderPool.Obtain().Append(selectorText);
+
+                while (current.Type == CssTokenType.Semicolon)
+                {
+                    var next = NextToken();
+                    var part = GetArgument(ref next);
+                    prelude.Append(Symbols.Semicolon).Append(part);
+                    current = next;
+                }
+
+                selectorText = prelude.ToPool();
             }
 
             rule.SelectorText = selectorText;
@@ -593,7 +602,7 @@ namespace AngleSharp.Css.Parser
                 return null;
             }
 
-            rule.SelectorText = selectorText;
+            rule.SetNestedSelectorText(selectorText);
 
             if (rule.Selector is null && _options.IsToleratingInvalidSelectors)
             {
@@ -887,7 +896,7 @@ namespace AngleSharp.Css.Parser
                 factory.Register("&", (_, _, _, _) =>
                 {
                     rule.IsNested = true;
-                    return new ReferencedNestedSelector(style.Selector);
+                    return new ReferencedNestedSelector(style.Selector ?? CssStyleRule.NoSelector, style.IsNested);
                 });
                 var result = CreateNestedStyle(rule, ref token);
                 factory.Unregister("&");
@@ -993,14 +1002,14 @@ namespace AngleSharp.Css.Parser
         /// </summary>
         private String ApplyQuirks(String name, String value)
         {
-            var isNumbers = Regex.IsMatch(value, @"^\s*[+-]?(\d+\.?\d*|\.\d+)(\s+[+-]?(\d+\.?\d*|\.\d+))*\s*$");
-            var isHexColor = Regex.IsMatch(value, @"^\s*([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\s*$");
+            var isNumbers = UnitlessLengthsPattern.IsMatch(value);
+            var isHexColor = HashlessColorPattern.IsMatch(value);
 
             if ((isNumbers || isHexColor) && _context.CreateProperty(name) is CssProperty property)
             {
                 if (isNumbers && property.CanBeUnitless)
                 {
-                    return Regex.Replace(value, @"[+-]?(\d+\.?\d*|\.\d+)", "$0px");
+                    return NumberPattern.Replace(value, "$0px");
                 }
 
                 if (isHexColor && property.CanBeHashless)
@@ -1209,24 +1218,91 @@ namespace AngleSharp.Css.Parser
                 return value;
             }
 
-            return UrlPattern.Replace(value, match =>
-            {
-                var path = match.Groups["path"].Value;
-
-                if (path.Length == 0 || path.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("#", StringComparison.Ordinal))
-                {
-                    return match.Value;
-                }
-
-                var url = new Url(baseUrl, path);
-                var quote = match.Groups["quote"].Value;
-                return url.IsInvalid ? match.Value : String.Concat("url(", quote, url.Href, quote, ")");
-            });
+            return ReplaceUrls(value, baseUrl);
         }
 
-        private static readonly Regex UrlPattern = new Regex(
-            @"url\(\s*(?<quote>[""']?)(?<path>[^""')]*)\k<quote>\s*\)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        /// <summary>
+        /// Resolves the URLs of each url(...) in the value, which may be quoted. This is not done
+        /// with a regular expression, as one tries every url( of an incomplete value with every
+        /// end: the next possible end is only searched once here.
+        /// </summary>
+        private static String ReplaceUrls(String value, Url baseUrl)
+        {
+            const String function = "url(";
+            var result = default(StringBuilder);
+            var copied = 0;
+            var end = -1;
+            var start = value.IndexOf(function, StringComparison.OrdinalIgnoreCase);
+
+            while (start >= 0)
+            {
+                var next = start + function.Length;
+                var index = SkipWhiteSpace(value, next);
+                var quote = index < value.Length && value[index] is Symbols.DoubleQuote or Symbols.SingleQuote ? value[index].ToString() : String.Empty;
+                index += quote.Length;
+
+                if (end < index)
+                {
+                    end = value.IndexOfAny(UrlEnds, index);
+
+                    if (end < 0)
+                    {
+                        break;
+                    }
+                }
+
+                var close = end;
+
+                if (quote.Length > 0)
+                {
+                    close = value[end] == quote[0] ? SkipWhiteSpace(value, end + 1) : value.Length;
+                }
+
+                if (close < value.Length && value[close] == Symbols.RoundBracketClose)
+                {
+                    var path = value.Substring(index, end - index);
+                    next = close + 1;
+
+                    if (path.Length > 0 && !path.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("#", StringComparison.Ordinal))
+                    {
+                        var url = new Url(baseUrl, path);
+
+                        if (!url.IsInvalid)
+                        {
+                            result ??= new StringBuilder();
+                            result.Append(value, copied, start - copied).Append(function).Append(quote).Append(url.Href).Append(quote).Append(Symbols.RoundBracketClose);
+                            copied = next;
+                        }
+                    }
+                }
+
+                start = value.IndexOf(function, next, StringComparison.OrdinalIgnoreCase);
+            }
+
+            return result is null ? value : result.Append(value, copied, value.Length - copied).ToString();
+        }
+
+        private static Int32 SkipWhiteSpace(String value, Int32 index)
+        {
+            while (index < value.Length && Char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            return index;
+        }
+
+        private static readonly Char[] UrlEnds = new[] { Symbols.DoubleQuote, Symbols.SingleQuote, Symbols.RoundBracketClose };
+
+        // The digits before and after the dot must not be able to match the same characters:
+        // with \d+\.?\d* the time to reject a list of numbers doubles with each of them.
+        private const String Number = @"[+-]?(\d+(\.\d*)?|\.\d+)";
+
+        private static readonly Regex NumberPattern = new Regex(Number);
+
+        private static readonly Regex UnitlessLengthsPattern = new Regex(@"^\s*" + Number + @"(\s+" + Number + @")*\s*$");
+
+        private static readonly Regex HashlessColorPattern = new Regex(@"^\s*([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\s*$");
 
         private String GetArgument(ref CssToken token)
         {

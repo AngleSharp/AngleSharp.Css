@@ -3,7 +3,9 @@
 namespace AngleSharp.Css.Dom
 {
     using AngleSharp.Css;
+    using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
+    using AngleSharp.Text;
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
@@ -59,6 +61,19 @@ namespace AngleSharp.Css.Dom
         {
             get => _selector?.Text;
             set => ChangeSelector(ParseSelector(value));
+        }
+
+        /// <summary>
+        /// Sets the selector of a nested rule. The parser of the context keeps the selectors it
+        /// parsed by their text, but an &amp; refers to the parent of this very rule.
+        /// </summary>
+        internal void SetNestedSelectorText(String selectorText)
+        {
+            var context = Owner.Context;
+            var creator = selectorText.IndexOf(Symbols.Ampersand) >= 0 ?
+                context.OriginalServices.OfType<Func<IBrowsingContext, ICssSelectorParser>>().LastOrDefault() :
+                null;
+            ChangeSelector(creator is not null ? creator.Invoke(context).ParseSelector(selectorText) : ParseSelector(selectorText));
         }
 
         ICssStyleDeclaration ICssStyleRule.Style => _style;
@@ -124,23 +139,26 @@ namespace AngleSharp.Css.Dom
 
             if (!_nested && Parent is CssStyleRule parent)
             {
-                var pe = element;
-
-                do
+                using (NestedMatches.Begin())
                 {
-                    if (pe == scope)
-                    {
-                        return false;
-                    }
+                    var pe = element;
 
-                    pe = pe.ParentElement;
-
-                    if (pe is null)
+                    do
                     {
-                        return false;
+                        if (pe == scope)
+                        {
+                            return false;
+                        }
+
+                        pe = pe.ParentElement;
+
+                        if (pe is null)
+                        {
+                            return false;
+                        }
                     }
+                    while (!parent.TryMatchAsParent(pe, scope, out specificity));
                 }
-                while (!parent.TryMatch(pe, scope, out specificity));
             }
 
             if (_selectorList is not null)
@@ -170,6 +188,17 @@ namespace AngleSharp.Css.Dom
             }
 
             return false;
+        }
+
+        private Boolean TryMatchAsParent(IElement element, IElement? scope, out Priority specificity)
+        {
+            if (!NestedMatches.TryGet(this, element, scope, out var matches, out specificity))
+            {
+                matches = TryMatch(element, scope, out specificity);
+                NestedMatches.Set(this, element, scope, matches, specificity);
+            }
+
+            return matches;
         }
 
         /// <summary>
@@ -264,6 +293,11 @@ namespace AngleSharp.Css.Dom
         void ISelectorVisitor.Many(IEnumerable<ISelector> selectors)
         {
         }
+
+        /// <summary>
+        /// Matches nothing, i.e., what &amp; refers to in a rule without a (valid) selector.
+        /// </summary>
+        internal static readonly ISelector NoSelector = new InvalidSelector(String.Empty);
 
         sealed class InvalidSelector : ISelector
         {

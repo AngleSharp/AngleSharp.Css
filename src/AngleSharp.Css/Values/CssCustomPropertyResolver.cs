@@ -145,6 +145,7 @@ namespace AngleSharp.Css.Values
             var active = new Stack<Node>();
             var visits = new Stack<Node>();
             var component = new List<Node>();
+            var remaining = CssVariableValue.MaxTotalSubstitutionLength;
 
             foreach (var root in nodes.Values)
             {
@@ -200,10 +201,12 @@ namespace AngleSharp.Css.Values
                         {
                             foreach (var value in node.Values)
                             {
-                                var text = value.Substitute(_resolve ??= Resolve);
+                                var text = value.Substitute(_resolve ??= Resolve, Math.Min(remaining, CssVariableValue.MaxSubstitutionLength));
 
                                 if (text is not null)
                                 {
+                                    // without references it is the text of the declaration itself
+                                    remaining -= value.HasReferences ? text.Length : 0;
                                     SetValue(node.Name, new CssAnyValue(text, isResolved: true));
                                     break;
                                 }

@@ -2,8 +2,14 @@
 
 Released on TBD.
 
+- Improved invalid numbers in quirks mode, incomplete `url(` values, repeated `;`, and long media conditions taking excessive time
+- Improved performance of custom properties with long names
 - Fixed `color-mix()` and `light-dark()` recursing without a limit
 - Fixed looping over an invalid `font-synthesis` or `color-scheme` value
+- Fixed long `calc()` chains (e.g. `1px + 1px + ...`) and long `@layer` names (e.g. `a.a.a...`) overflowing
+- Fixed `@document` with an invalid `regexp()` crashing
+- Fixed a rule nested with `&` in an invalid rule crashing
+- Fixed `&` referring to the wrong parent in certain nested selectors
 - Fixed `font-synthesis` setting its longhands to the whole value
 
 # 1.6.1
