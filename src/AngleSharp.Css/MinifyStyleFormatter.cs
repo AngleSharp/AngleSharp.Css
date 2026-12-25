@@ -149,7 +149,13 @@ namespace AngleSharp.Css
                         }
                         break;
                     case CssRuleType.Page:
-                        if (((ICssPageRule)rule).Style.Any())
+                        if (((ICssPageRule)rule).Style.Any() || IsNotEmpty(((ICssPageRule)rule).Rules))
+                        {
+                            return true;
+                        }
+                        break;
+                    case CssRuleType.Margin:
+                        if (((ICssMarginRule)rule).Style.Any())
                         {
                             return true;
                         }
@@ -176,13 +182,27 @@ namespace AngleSharp.Css
                     case CssRuleType.ViewTransition:
                     case CssRuleType.FontPaletteValues:
                     case CssRuleType.ColorProfile:
+                    case CssRuleType.CounterStyle:
                         if (((ICssProperties)rule).Any())
+                        {
+                            return true;
+                        }
+                        break;
+                    case CssRuleType.FontFeatureValues:
+                        if (rule is not CssFontFeatureValuesRule { IsEmpty: true })
                         {
                             return true;
                         }
                         break;
                     case CssRuleType.Comment:
                         if (ShouldKeepComments)
+                        {
+                            return true;
+                        }
+                        break;
+                    case CssRuleType.Unknown:
+                        // e.g. the @styleset block of @font-feature-values
+                        if (rule is not ICssProperties properties || properties.Any())
                         {
                             return true;
                         }

@@ -51,7 +51,7 @@ namespace AngleSharp.Css.Dom
 
         public Int32 Insert(String ruleText, Int32 index)
         {
-            var rule = Parser.ParseRule(Owner, ruleText);
+            var rule = ParseNestedRule(ruleText);
             _rules.Insert(index, rule);
             rule.SetParent(this);
 
@@ -84,6 +84,11 @@ namespace AngleSharp.Css.Dom
             _rules.Remove(rule);
             rule.SetParent(null);
         }
+
+        /// <summary>
+        /// Parses the text of a rule to insert.
+        /// </summary>
+        protected virtual ICssRule ParseNestedRule(String ruleText) => Parser.ParseRule(Owner, ruleText);
 
         protected IEnumerable<IStyleFormattable> GetFormattableRules() => _rules.GetFormattables();
 

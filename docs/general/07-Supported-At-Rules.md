@@ -21,7 +21,7 @@ This page documents the at-rules recognized by the AngleSharp.Css parser (`CssBu
 | `@import` | CSS Cascading and Inheritance | Parsed into `CssImportRule` (`href` + media text). | Modern import modifiers (e.g. richer layered/supports forms) are not modeled as dedicated properties. |
 | `@charset` | CSS Syntax | Parsed into `CssCharsetRule`. | Only string charset payload is modeled. |
 | `@namespace` | CSS Namespaces | Parsed into `CssNamespaceRule` (prefix + namespace URI). | URI assignment path is URL-token centric; some alternate serializations may not round-trip identically. |
-| `@page` | Paged Media | Parsed into `CssPageRule` with declaration block. | Selector validation is parser-tolerant depending on options (`IsToleratingInvalidSelectors`). |
+| `@page` | Paged Media | Parsed into `CssPageRule` with declaration block. The margin boxes (e.g. `@top-left`) are in its `Rules` as `ICssMarginRule`. | The selector may have a page name, `:first`, `:left`, `:right`, and `:blank`. A rule with an invalid one is dropped, unless `IsToleratingInvalidSelectors` is set. |
 | `@font-face` | CSS Fonts | Parsed into `CssFontFaceRule`. | Descriptor handling is limited to a fixed subset in `ContainedProperties` (`font-family`, `src`, `font-style`, `font-weight`, `font-stretch`, `unicode-range`, `font-variant`). |
 | `@keyframes` | CSS Animations | Parsed into `CssKeyframesRule` with `CssKeyframeRule` children. | Keyframe content is declaration parsing only; semantic animation engine behavior is outside scope. |
 | `@container` | CSS Containment / Container Queries | Parsed into `CssContainerRule` with nested rules, which apply depending on the containers of an element, see [Container Queries](#container-queries). | Sizes that need a layout have to be given by the host. `scroll-state()` queries are not supported. |
@@ -33,8 +33,8 @@ This page documents the at-rules recognized by the AngleSharp.Css parser (`CssBu
 | `@position-try` | CSS Anchor Positioning | Parsed into `CssPositionTryRule` with declaration block. | No layout fallback engine; parsing/serialization only. |
 | `@font-palette-values` | CSS Fonts Level 4 | Parsed into `CssFontPaletteValuesRule` with descriptor storage. | Descriptors are generic and not schema-validated per descriptor name/value. |
 | `@color-profile` | CSS Color | Parsed into `CssColorProfileRule` with descriptor storage. | Descriptors are generic and not schema-validated per descriptor name/value. |
-| `@counter-style` | CSS Counter Styles | Parsed into `CssCounterStyleRule`. | Current implementation stores the style name, but descriptor declarations are effectively not materialized (empty contained-property set). |
-| `@font-feature-values` | CSS Fonts | Parsed into `CssFontFeatureValuesRule`. | Family name is captured, but the inner descriptor block is skipped (not populated into declarations). |
+| `@counter-style` | CSS Counter Styles | Parsed into `CssCounterStyleRule` (`ICssCounterStyleRule`) with descriptor storage. | Descriptors are not schema-validated per value. Unknown ones are only kept with `IsIncludingUnknownDeclarations`. |
+| `@font-feature-values` | CSS Fonts | Parsed into `CssFontFeatureValuesRule` (`ICssFontFeatureValuesRule`), including the blocks of feature values (e.g. `@styleset`) and `font-display`. | The feature values are kept for the serialization, but not exposed in the CSSOM. They are not validated. |
 | `@viewport` | Device Adaptation (legacy) | Parsed into `CssViewportRule`. | Supports a fixed legacy descriptor subset (`min/max-width`, `min/max-height`, `zoom` family, `orientation`). |
 | `@document` | Non-standard / vendor historical | Parsed into `CssDocumentRule` with nested rules. | Non-standard rule; interoperability expectations should be conservative. |
 

@@ -31,6 +31,7 @@ namespace AngleSharp.Css.Dom
 
         protected override void ReplaceWith(ICssRule rule)
         {
+            ReplaceWith((CssDeclarationRule)rule);
         }
     }
 }

@@ -305,6 +305,7 @@ namespace AngleSharp.Css.Parser
         private CssPageRule CreatePage(CssPageRule rule, CssToken current)
         {
             current = NextToken();
+            var position = current.Position;
             var selectorText = GetArgument(ref current);
 
             rule.SelectorText = selectorText;
@@ -312,6 +313,14 @@ namespace AngleSharp.Css.Parser
             if (rule.Selector is null && _options.IsToleratingInvalidSelectors)
             {
                 rule.SetInvalidSelector(selectorText);
+            }
+
+            // without its selector the rule would apply to all pages
+            var isValid = rule.Selector is not null || PageSelector.IsEmpty(selectorText);
+
+            if (!isValid)
+            {
+                RaiseErrorOccurred(CssParseError.InvalidSelector, position);
             }
 
             CollectTrivia(rule.Owner, ref current);
@@ -322,8 +331,52 @@ namespace AngleSharp.Css.Parser
                 return null;
             }
 
-            FillDeclarations(rule.Owner, rule.Style, NextToken());
-            return rule;
+            var token = NextToken();
+            CollectTrivia(rule.Owner, ref token);
+
+            while (token.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose))
+            {
+                if (token.Type == CssTokenType.AtKeyword && CssMarginRule.IsMarginBox(token.Data))
+                {
+                    var margin = new CssMarginRule(rule.Owner, token.Data);
+
+                    if (MoveToInnerBlock(rule.Owner, ref token))
+                    {
+                        FillDeclarations(rule.Owner, margin.Style, NextToken());
+                        rule.Add(margin);
+                        token = NextToken();
+                    }
+                }
+                else
+                {
+                    CreateDeclarationWith(rule.Owner, rule.Style, ref token);
+                }
+
+                CollectTrivia(rule.Owner, ref token);
+            }
+
+            return isValid ? rule : null;
+        }
+
+        /// <summary>
+        /// Moves from an at-rule that has no prelude, and is only known in the block of its parent,
+        /// to its block. Without one it is dropped, and the declarations continue after it.
+        /// </summary>
+        /// <returns>True if the block has just been opened.</returns>
+        private Boolean MoveToInnerBlock(ICssStyleSheet owner, ref CssToken current)
+        {
+            var position = current.Position;
+            current = NextToken();
+            CollectTrivia(owner, ref current);
+
+            if (current.Type == CssTokenType.CurlyBracketOpen)
+            {
+                return true;
+            }
+
+            RaiseErrorOccurred(CssParseError.InvalidToken, position);
+            SkipNestedRule(ref current);
+            return false;
         }
 
         private CssSupportsRule CreateSupports(CssSupportsRule rule, CssToken current)
@@ -352,14 +405,38 @@ namespace AngleSharp.Css.Parser
             CollectTrivia(rule.Owner, ref token);
             rule.FamilyName = GetArgument(ref token);
 
-            if (token.Type == CssTokenType.CurlyBracketOpen)
+            CollectTrivia(rule.Owner, ref token);
+
+            if (token.Type != CssTokenType.CurlyBracketOpen)
             {
-                JumpToRuleEnd(ref token);
-                return rule;
+                SkipDeclarations(token);
+                return null;
             }
 
-            SkipDeclarations(token);
-            return null;
+            token = NextToken();
+            CollectTrivia(rule.Owner, ref token);
+
+            while (token.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose))
+            {
+                if (token.Type == CssTokenType.AtKeyword && CssFontFeatureValuesRule.IsFeatureBlock(token.Data))
+                {
+                    var ruleName = token.Data;
+
+                    if (MoveToInnerBlock(rule.Owner, ref token))
+                    {
+                        FillDescriptors(rule.AddFeatures(ruleName));
+                        token = NextToken();
+                    }
+                }
+                else
+                {
+                    CreateDeclarationWith(rule.Owner, rule, ref token);
+                }
+
+                CollectTrivia(rule.Owner, ref token);
+            }
+
+            return rule;
         }
 
         private CssCounterStyleRule CreateCounterStyle(CssCounterStyleRule rule, CssToken current)
@@ -374,7 +451,7 @@ namespace AngleSharp.Css.Parser
                 return null;
             }
 
-            FillDeclarations(rule);
+            FillDescriptors(rule);
             return rule;
         }
 
@@ -1128,16 +1205,18 @@ namespace AngleSharp.Css.Parser
                 {
                     token = NextToken();
                     CollectTrivia(owner, ref token);
-                    var value = CreateValue(ref token, out var important);
+                    // only the value of a custom property may have a block, which is a part of it
+                    var isCustom = name.StartsWith("--", StringComparison.Ordinal);
+                    var value = CreateValue(ref token, isCustom, out var important);
 
-                    // e.g. `a:hover { }`; only the value of a custom property may have a block
-                    if (parent is not null && token.Type == CssTokenType.CurlyBracketOpen && !name.StartsWith("--", StringComparison.Ordinal))
+                    // e.g. `a:hover { }`
+                    if (parent is not null && token.Type == CssTokenType.CurlyBracketOpen)
                     {
                         token = first;
                         return CreateNestedStyle(parent, owner, ref token, CssParseError.InvalidToken);
                     }
 
-                    if (skipsRules && token.Type == CssTokenType.CurlyBracketOpen && !name.StartsWith("--", StringComparison.Ordinal))
+                    if (skipsRules && token.Type == CssTokenType.CurlyBracketOpen)
                     {
                         RaiseErrorOccurred(CssParseError.InvalidToken, start);
                         SkipNestedRule(ref token);
@@ -1146,7 +1225,7 @@ namespace AngleSharp.Css.Parser
 
                     // a custom property may be empty (e.g. `--tw-blur: ;`), and is substituted as
                     // white space then, as CSS Variables 1 says: only for others it is missing
-                    if (String.IsNullOrEmpty(value) && name.StartsWith("--", StringComparison.Ordinal))
+                    if (String.IsNullOrEmpty(value) && isCustom)
                     {
                         value = " ";
                     }
@@ -1373,10 +1452,10 @@ namespace AngleSharp.Css.Parser
 
         #region Fill Inner
 
-        private String CreateValue(ref CssToken token, out Boolean important)
+        private String CreateValue(ref CssToken token, Boolean hasBlocks, out Boolean important)
         {
             const String keyword = "important";
-            var value = _tokenizer.ContentFrom(token.Position.Position);
+            var value = _tokenizer.ContentFrom(token.Position.Position, hasBlocks);
             var end = value.Length;
 
             while (end > 0 && value[end - 1].IsSpaceCharacter())

@@ -1,3 +1,17 @@
+# 1.7.0
+
+Released on tbd.
+
+- Fixed parsing in parallel with a shared context failing on nested rules
+- Fixed blocks in the value of a custom property being lost
+- Fixed `@counter-style` losing its name, and its descriptors unless unknown declarations are included
+- Fixed `@font-feature-values` losing its family names and contents
+- Fixed the margin boxes of `@page` being dropped
+- Fixed `@page` losing its selector and then applying to all pages
+- Fixed setting `CssText` of a rule keeping the previous declarations, having no effect for `@viewport`, and always throwing for a keyframe
+- Updated `ICssPageRule` to be an `ICssGroupingRule`
+- Added `CssRuleType.Margin`
+
 # 1.6.2
 
 Released on Friday, December 25 2026.

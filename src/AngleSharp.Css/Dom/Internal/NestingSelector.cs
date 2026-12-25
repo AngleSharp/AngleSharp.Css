@@ -7,6 +7,7 @@ namespace AngleSharp.Css.Dom
     using System;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Runtime.CompilerServices;
 
     /// <summary>
     /// The nesting selector &amp; (CSS Nesting 1, 4). It is what the style rule it is nested in
@@ -69,6 +70,38 @@ namespace AngleSharp.Css.Dom
 
         private static readonly Char[] Combinators = new[] { Symbols.GreaterThan, Symbols.Plus, Symbols.Tilde };
 
+        private static readonly ConditionalWeakTable<DefaultAttributeSelectorFactory, Object> Prepared = new();
+
+        // creates what the & is in the selector that is parsed on this thread, if there is one
+        [ThreadStatic]
+        private static Func<ISelector>? _create;
+
+        /// <summary>
+        /// Lets the factory ask for what the &amp; is in the selector parsed right now. This is
+        /// only registered once: the factory is shared by everything parsed with a context, also
+        /// in parallel, so it must not change for each selector.
+        /// </summary>
+        public static void Prepare(DefaultAttributeSelectorFactory factory)
+        {
+            if (Prepared.TryGetValue(factory, out _))
+            {
+                return;
+            }
+
+            lock (Prepared)
+            {
+                if (!Prepared.TryGetValue(factory, out _))
+                {
+                    var previous = factory.Unregister("&");
+                    // what the factory gives without a registration, e.g. for querySelector("&")
+                    var standard = factory.Create("&", String.Empty, String.Empty, null, true);
+                    factory.Register("&", (name, value, prefix, mode) =>
+                        _create?.Invoke() ?? previous?.Invoke(name, value, prefix, mode) ?? standard);
+                    Prepared.Add(factory, factory);
+                }
+            }
+        }
+
         /// <summary>
         /// Checks if the selector text needs to be parsed by this class.
         /// </summary>
@@ -98,8 +131,9 @@ namespace AngleSharp.Css.Dom
                 return context.GetService<ICssSelectorParser>()?.ParseSelector(absolute);
             }
 
-            var previous = factory.Unregister("&");
-            factory.Register("&", (_, _, _, _) => create());
+            Prepare(factory);
+            var previous = _create;
+            _create = create;
 
             try
             {
@@ -107,12 +141,7 @@ namespace AngleSharp.Css.Dom
             }
             finally
             {
-                factory.Unregister("&");
-
-                if (previous is not null)
-                {
-                    factory.Register("&", previous);
-                }
+                _create = previous;
             }
         }
 

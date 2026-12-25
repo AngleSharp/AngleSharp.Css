@@ -7,6 +7,7 @@ namespace AngleSharp.Css.Parser
     using AngleSharp.Dom;
     using AngleSharp.Text;
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Text;
 
@@ -59,10 +60,18 @@ namespace AngleSharp.Css.Parser
         /// <summary>
         /// Gets the trimmed content until either '}' or ';' is hit.
         /// </summary>
+        /// <param name="position">The position to start from.</param>
+        /// <param name="hasBlocks">
+        /// If the content may hold blocks, as the value of a custom property: what is in brackets
+        /// then belongs to it, including any ';'. A bracket that is not closed is closed at the end.
+        /// </param>
         /// <returns>The trimmed string.</returns>
-        public String ContentFrom(Int32 position)
+        public String ContentFrom(Int32 position, Boolean hasBlocks = false)
         {
             var sb = StringBuilderPool.Obtain();
+            // the brackets closing the open blocks, the innermost one is the last
+            var closing = hasBlocks ? new List<Char>() : null;
+            var curly = 0;
             Back(Position - position);
             var current = Current;
             var trailingWhitespace = 0;
@@ -70,13 +79,50 @@ namespace AngleSharp.Css.Parser
 
             while (current != Symbols.EndOfFile)
             {
-                if (current == Symbols.Semicolon || current == Symbols.CurlyBracketOpen || current == Symbols.CurlyBracketClose)
+                if (closing is null)
+                {
+                    if (current == Symbols.Semicolon || current == Symbols.CurlyBracketOpen || current == Symbols.CurlyBracketClose)
+                    {
+                        break;
+                    }
+                }
+                else if ((current == Symbols.Semicolon && closing.Count == 0) || (current == Symbols.CurlyBracketClose && curly == 0))
                 {
                     break;
+                }
+                else if (current == Symbols.CurlyBracketOpen)
+                {
+                    closing.Add(Symbols.CurlyBracketClose);
+                    curly++;
+                }
+                else if (current == Symbols.RoundBracketOpen)
+                {
+                    closing.Add(Symbols.RoundBracketClose);
+                }
+                else if (current == Symbols.SquareBracketOpen)
+                {
+                    closing.Add(Symbols.SquareBracketClose);
+                }
+                else if (current == Symbols.CurlyBracketClose)
+                {
+                    // also ends what is still open in the block
+                    CloseBlocks(sb, closing, closing.LastIndexOf(Symbols.CurlyBracketClose) + 1);
+                    closing.RemoveAt(closing.Count - 1);
+                    curly--;
+                }
+                else if (closing.Count > 0 && current == closing[closing.Count - 1])
+                {
+                    closing.RemoveAt(closing.Count - 1);
                 }
 
                 if ((current == 'u' || current == 'U') && !IsIdentContinuation(previous) && TryAppendUrl(sb, ref current, ref previous))
                 {
+                    if (previous != Symbols.RoundBracketClose && (current == Symbols.DoubleQuote || current == Symbols.SingleQuote))
+                    {
+                        // the bracket of a quoted url is still open
+                        closing?.Add(Symbols.RoundBracketClose);
+                    }
+
                     trailingWhitespace = 0;
                     continue;
                 }
@@ -165,8 +211,25 @@ namespace AngleSharp.Css.Parser
                 sb.Remove(sb.Length - trailingWhitespace, trailingWhitespace);
             }
 
+            if (closing is not null)
+            {
+                CloseBlocks(sb, closing, 0);
+            }
+
             Back();
             return sb.ToPool();
+        }
+
+        /// <summary>
+        /// Closes the innermost blocks until only the given number of them is open.
+        /// </summary>
+        private static void CloseBlocks(StringBuilder sb, List<Char> closing, Int32 count)
+        {
+            while (closing.Count > count)
+            {
+                sb.Append(closing[closing.Count - 1]);
+                closing.RemoveAt(closing.Count - 1);
+            }
         }
 
         /// <summary>

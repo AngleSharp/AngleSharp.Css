@@ -356,6 +356,35 @@ namespace AngleSharp.Css.Tests.Parsing
             Run(() => ParseStyleSheet("@scope { " + Repeat(text, 40000)));
         }
 
+        [TestCase("{")]
+        [TestCase("(")]
+        [TestCase("{(")]
+        [TestCase("{(}")]
+        [TestCase("{}")]
+        [TestCase(")")]
+        [TestCase("{;")]
+        [TestCase("--x:{")]
+        [TestCase("url('")]
+        public void BlocksInCustomPropertiesAreParsedInTime(String text)
+        {
+            var source = "p { --x: " + Repeat(text, 40000);
+            var css = Run(() => ParseStyleSheet(source).ToCss());
+            Assert.AreEqual(css, Run(() => ParseStyleSheet(css).ToCss()));
+        }
+
+        [TestCase("@page { ", "@top-left { ")]
+        [TestCase("@page { ", "@top-left ")]
+        [TestCase("@page { ", "@top-left { } ")]
+        [TestCase("@page ", ":first")]
+        [TestCase("@page ", "a,")]
+        [TestCase("@page ", "/**/")]
+        [TestCase("@font-feature-values x { ", "@swash { ")]
+        [TestCase("@font-feature-values x { ", "@swash { } ")]
+        public void ManyBlocksInADescriptorBlockAreParsedInTime(String start, String text)
+        {
+            Run(() => ParseStyleSheet(start + Repeat(text, 40000)).ToCss());
+        }
+
         [Test]
         public void ManyDeclarationsBetweenNestedRulesAreSerializedInTime()
         {

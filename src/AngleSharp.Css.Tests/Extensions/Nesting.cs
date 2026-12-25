@@ -291,7 +291,7 @@ namespace AngleSharp.Css.Tests.Extensions
 
         [Test]
         public void RulesInADescriptorBlockDoNotEndTheSurroundingRule(
-            [Values("@font-face", "@page", "@counter-style x", "@position-try --x", "@view-transition", "@property --x", "@keyframes x { from")] String rule,
+            [Values("@font-face", "@page", "@counter-style x", "@font-feature-values x", "@position-try --x", "@view-transition", "@property --x", "@keyframes x { from")] String rule,
             [Values("&{width:1px;height:1px;}", "& { width: 1px }", "a{width:1px;height:1px}", ".a > b{width:1px;}", "a:hover{width:1px;}", "{width:1px;}", "&{b{width:1px;}height:1px;}", "@media all{&{width:1px;}}", "@media all;", "&;", "*{}")] String nested,
             [Values("@media all", "@layer x", "@scope (.foo)", "@supports (color: red)")] String group)
         {

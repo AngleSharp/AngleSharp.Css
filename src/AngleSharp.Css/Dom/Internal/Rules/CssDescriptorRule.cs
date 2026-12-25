@@ -133,9 +133,13 @@ namespace AngleSharp.Css.Dom
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)
         {
-            var rules = formatter.BlockDeclarations(_descriptors);
-            writer.Write(formatter.Rule(_ruleName, PreludeText, rules));
+            writer.Write(formatter.Rule(_ruleName, PreludeText, ToCssBlock(formatter)));
         }
+
+        /// <summary>
+        /// Serializes the block of the rule.
+        /// </summary>
+        protected virtual String ToCssBlock(IStyleFormatter formatter) => formatter.BlockDeclarations(_descriptors);
 
         protected void ReplaceWith(ICssProperties properties)
         {

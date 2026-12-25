@@ -100,15 +100,7 @@ namespace AngleSharp.Css.Dom
 
         protected override void ReplaceWith(ICssRule rule)
         {
-            var newRule = (ICssFontFaceRule)rule;
-            SetValue(PropertyNames.FontFamily, newRule.Family);
-            SetValue(PropertyNames.Src, newRule.Source);
-            SetValue(PropertyNames.FontStyle, newRule.Style);
-            SetValue(PropertyNames.FontWeight, newRule.Weight);
-            SetValue(PropertyNames.FontStretch, newRule.Stretch);
-            SetValue(PropertyNames.UnicodeRange, newRule.Range);
-            SetValue(PropertyNames.FontVariant, newRule.Variant);
-            SetValue(PropertyNames.FontFeatureSettings, newRule.Features);
+            ReplaceWith((CssDeclarationRule)rule);
         }
 
         #endregion

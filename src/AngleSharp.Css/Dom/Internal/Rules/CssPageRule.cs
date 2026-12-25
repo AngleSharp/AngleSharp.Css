@@ -1,6 +1,7 @@
 #nullable disable
 namespace AngleSharp.Css.Dom
 {
+    using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using System;
     using System.Diagnostics;
@@ -10,7 +11,7 @@ namespace AngleSharp.Css.Dom
     /// Represents the @page rule.
     /// </summary>
     [DebuggerDisplay(null, Name = "CssPageRule ({SelectorText})")]
-    sealed class CssPageRule : CssRule, ICssPageRule
+    sealed class CssPageRule : CssGroupingRule, ICssPageRule
     {
         #region Fields
 
@@ -34,7 +35,18 @@ namespace AngleSharp.Css.Dom
         public String SelectorText
         {
             get => _selector?.Text;
-            set { _selector = ParseSelector(value); }
+            set
+            {
+                // an invalid selector is ignored, otherwise the rule would apply to all pages
+                if (PageSelector.IsEmpty(value))
+                {
+                    _selector = null;
+                }
+                else if ((PageSelector.Parse(value) ?? ParseSelector(value)) is { } selector)
+                {
+                    _selector = selector;
+                }
+            }
         }
 
         public ISelector Selector => _selector;
@@ -56,12 +68,24 @@ namespace AngleSharp.Css.Dom
         {
             var newRule = (ICssPageRule)rule;
             _selector = newRule.Selector;
-            _style.SetDeclarations(newRule.Style);
+            _style.ReplaceDeclarations(newRule.Style);
+            base.ReplaceWith(rule);
+        }
+
+        protected override ICssRule ParseNestedRule(String ruleText) => ParseMarginRule(Parser, Owner, ruleText);
+
+        /// <summary>
+        /// Parses the rule of a margin box, which is only known within an @page rule.
+        /// </summary>
+        internal static ICssRule ParseMarginRule(ICssParser parser, ICssStyleSheet owner, String ruleText)
+        {
+            var page = parser.ParseRule(owner, String.Concat(RuleNames.Page, " { ", ruleText, " }")) as CssPageRule;
+            return page is { Rules.Length: 1, Style.Length: 0 } ? page.Rules[0] : null;
         }
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)
         {
-            var rules = _style.ToCssBlock(formatter);
+            var rules = NestedBlock.ToCss(formatter, _style, GetFormattableRules());
             writer.Write(formatter.Rule(RuleNames.Page, SelectorText, rules));
         }
 

@@ -233,6 +233,17 @@ namespace AngleSharp.Css.Dom
             }
         }
 
+        /// <summary>
+        /// Drops all declarations and takes the given ones, in contrast to SetDeclarations,
+        /// which merges them.
+        /// </summary>
+        internal void ReplaceDeclarations(IEnumerable<ICssProperty> decls)
+        {
+            Update(String.Empty);
+            SetDeclarations(decls);
+            RaiseChanged();
+        }
+
         // the longhands of shorthands, all the way down (e.g. background-position-x of background)
         private static readonly ConditionalWeakTable<DeclarationInfo, String[]> LeafLonghands = new();
 

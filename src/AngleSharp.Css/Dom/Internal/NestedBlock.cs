@@ -15,16 +15,26 @@ namespace AngleSharp.Css.Dom
         /// <summary>
         /// Serializes the declarations, if any, followed by the rules.
         /// </summary>
-        public static String ToCss(IStyleFormatter formatter, CssStyleDeclaration? style, IEnumerable<IStyleFormattable> rules)
+        public static String ToCss(IStyleFormatter formatter, CssStyleDeclaration? style, IEnumerable<IStyleFormattable> rules) =>
+            ToCss(formatter, style?.ToCssBlock(formatter), style is { Length: > 0 }, rules);
+
+        /// <summary>
+        /// Serializes the block of the declarations, if any, followed by the rules.
+        /// </summary>
+        /// <param name="formatter">The formatter to use.</param>
+        /// <param name="leading">The block of the declarations, if there can be any.</param>
+        /// <param name="hasLeading">If that block holds declarations.</param>
+        /// <param name="rules">The rules in the block.</param>
+        public static String ToCss(IStyleFormatter formatter, String? leading, Boolean hasLeading, IEnumerable<IStyleFormattable> rules)
         {
             var blocks = new List<String>();
             var run = new List<IStyleFormattable>();
             // the number of blocks is small, but they need to know what they hold
             var isDeclarations = new List<Boolean>();
 
-            if (style is { Length: > 0 })
+            if (hasLeading && leading is not null)
             {
-                Add(style.ToCssBlock(formatter), true);
+                Add(leading, true);
             }
 
             foreach (var rule in rules)
@@ -44,7 +54,7 @@ namespace AngleSharp.Css.Dom
 
             return blocks.Count switch
             {
-                0 => style is not null ? style.ToCssBlock(formatter) : formatter.BlockRules(run),
+                0 => leading ?? formatter.BlockRules(run),
                 1 => blocks[0],
                 _ => Join(blocks, isDeclarations),
             };

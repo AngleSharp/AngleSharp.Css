@@ -29,7 +29,7 @@ namespace AngleSharp.Css.Dom
         {
             var newRule = (ICssPositionTryRule)rule;
             Name = newRule.Name;
-            _style.SetDeclarations(newRule.Style);
+            _style.ReplaceDeclarations(newRule.Style);
         }
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)

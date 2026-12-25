@@ -83,6 +83,12 @@ namespace AngleSharp.Css.Dom
 
         #region Helpers
 
+        protected void ReplaceWith(CssDeclarationRule rule)
+        {
+            _declarations.Clear();
+            _declarations.AddRange(rule._declarations);
+        }
+
         private ICssProperty CreateNewProperty(String propertyName)
         {
             // Descriptors of the rule itself are always created. Anything else is

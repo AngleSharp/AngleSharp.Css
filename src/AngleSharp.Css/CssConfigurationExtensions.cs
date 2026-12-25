@@ -2,6 +2,7 @@
 namespace AngleSharp
 {
     using AngleSharp.Css;
+    using AngleSharp.Css.Dom;
     using AngleSharp.Css.Parser;
     using System;
     using System.Linq;
@@ -51,6 +52,12 @@ namespace AngleSharp
             if (!configuration.Has<ICssParser>())
             {
                 configuration = configuration.With<ICssParser>(context => new CssParser(options, context));
+            }
+
+            // Done before anything is parsed, as the factory may then be read in parallel.
+            foreach (var attributeFactory in configuration.Services.OfType<DefaultAttributeSelectorFactory>())
+            {
+                NestingSelector.Prepare(attributeFactory);
             }
 
             // Wraps whatever pseudo-class selector factory is registered so that pseudo-classes

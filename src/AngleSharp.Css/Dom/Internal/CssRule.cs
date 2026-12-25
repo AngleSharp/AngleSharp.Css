@@ -37,7 +37,7 @@ namespace AngleSharp.Css.Dom
             get => this.ToCss();
             set
             {
-                var rule = Parser.ParseRule(Owner, value);
+                var rule = ParseText(value);
 
                 if (rule == null)
                     throw new DomException(DomError.Syntax);
@@ -143,6 +143,11 @@ namespace AngleSharp.Css.Dom
         #region Helpers
 
         protected abstract void ReplaceWith(ICssRule rule);
+
+        /// <summary>
+        /// Parses the text of a rule of this kind.
+        /// </summary>
+        protected virtual ICssRule ParseText(String ruleText) => Parser.ParseRule(Owner, ruleText);
 
         protected ISelector ParseSelector(String selectorText)
         {

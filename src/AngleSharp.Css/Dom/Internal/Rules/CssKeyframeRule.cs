@@ -47,10 +47,13 @@ namespace AngleSharp.Css.Dom
 
         #region Methods
 
+        // outside of @keyframes the text would be a style rule
+        protected override ICssRule ParseText(String ruleText) => Parser.ParseKeyframeRule(Owner, ruleText);
+
         protected override void ReplaceWith(ICssRule rule)
         {
             var newRule = (ICssKeyframeRule)rule;
-            _style.SetDeclarations(newRule.Style);
+            _style.ReplaceDeclarations(newRule.Style);
             _selector = newRule.Key;
         }
 

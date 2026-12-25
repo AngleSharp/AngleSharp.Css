@@ -4,10 +4,10 @@
     using System;
 
     /// <summary>
-    /// Represents the @page CSS rule.
+    /// Represents the @page CSS rule. Its nested rules are the ones of the margin boxes.
     /// </summary>
     [DomName("CSSPageRule")]
-    public interface ICssPageRule : ICssRule
+    public interface ICssPageRule : ICssGroupingRule
     {
         /// <summary>
         /// Gets or sets the textual representation of the selector for this rule, e.g. "h1,h2".

@@ -135,7 +135,7 @@ namespace AngleSharp.Css.Dom
                 SelectorText = newRule.SelectorText;
             }
 
-            _style.SetDeclarations(newRule.Style);
+            _style.ReplaceDeclarations(newRule.Style);
             _rules.Clear();
 
             foreach (var nested in newRule.Rules)

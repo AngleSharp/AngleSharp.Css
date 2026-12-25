@@ -53,6 +53,11 @@ namespace AngleSharp.Css.Dom
         [DomName("KEYFRAME_RULE")]
         Keyframe = 8,
         /// <summary>
+        /// The rule of a margin box in an @page rule, e.g. @top-left.
+        /// </summary>
+        [DomName("MARGIN_RULE")]
+        Margin = 9,
+        /// <summary>
         /// Declaring namespaces is possible @namespace.
         /// </summary>
         [DomName("NAMESPACE_RULE")]
