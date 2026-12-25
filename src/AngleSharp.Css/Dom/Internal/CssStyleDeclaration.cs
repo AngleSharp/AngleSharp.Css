@@ -101,6 +101,8 @@ namespace AngleSharp.Css.Dom
             _forced = source._forced;
             _context = source._context;
             RootFontSize = source.RootFontSize;
+            RootLineHeight = source.RootLineHeight;
+            IsRootVertical = source.IsRootVertical;
         }
 
         #endregion
@@ -155,6 +157,17 @@ namespace AngleSharp.Css.Dom
         /// along from computed style to computed style to resolve rem units.
         /// </summary>
         internal Double? RootFontSize { get; set; }
+
+        /// <summary>
+        /// Gets or sets the line height (in px) of the root element, carried along for rlh units.
+        /// </summary>
+        internal Double? RootLineHeight { get; set; }
+
+        /// <summary>
+        /// Gets or sets if the inline axis of the root element is vertical, carried along for
+        /// the vi and vb units.
+        /// </summary>
+        internal Boolean IsRootVertical { get; set; }
 
         /// <summary>
         /// Gets the browsing context of the declarations, if any.
@@ -509,7 +522,7 @@ namespace AngleSharp.Css.Dom
                 }
 
                 // does not change the style attribute
-                OnModified(raisesChanged: false);
+                OnPropertyModified();
             }
         }
 
@@ -764,6 +777,30 @@ namespace AngleSharp.Css.Dom
                 _inherited = style._inherited;
             }
         }
+
+        /// <summary>
+        /// Creates a copy that inherits from the given declarations instead (see InheritFrom),
+        /// for a parent that changed in values this one does not declare itself. Nothing is
+        /// copied until either of the two is modified.
+        /// </summary>
+        /// <returns>The copy, or null if the inherited declarations are not looked up.</returns>
+        internal CssStyleDeclaration InheritingFrom(CssStyleDeclaration parent)
+        {
+            if (_inherited is null)
+            {
+                return null;
+            }
+
+            var copy = Freeze();
+            copy._inherited = parent.GetSnapshot();
+            copy._snapshot = new Snapshot(copy._declarations, copy._declarationIndex, copy._inherited, copy._forced);
+            return copy;
+        }
+
+        /// <summary>
+        /// Gets if there are declarations looked up in a parent.
+        /// </summary>
+        internal Boolean HasInherited => _inherited is not null;
 
         /// <summary>
         /// Gets if the other declarations inherit the same declarations as these do (see
@@ -1431,7 +1468,11 @@ namespace AngleSharp.Css.Dom
         /// Outdates the styles computed with this declaration (see CssStyleVersion) as one of
         /// its properties changed.
         /// </summary>
-        internal void OnPropertyModified() => OnModified(raisesChanged: false);
+        internal void OnPropertyModified()
+        {
+            CssStyleVersion.AdvanceProperties();
+            OnModified(raisesChanged: false);
+        }
 
         /// <summary>
         /// Outdates the styles computed so far (see CssStyleVersion) if they may have used

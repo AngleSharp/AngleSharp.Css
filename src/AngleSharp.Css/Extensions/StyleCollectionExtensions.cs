@@ -80,20 +80,27 @@ namespace AngleSharp.Css
             var ctx = element.Owner?.Context;
             var declarations = new CssStyleDeclaration(ctx);
             var ancestors = element.GetAncestors().OfType<IElement>();
+            var conditional = styles is StyleCollection { HasConditions: true } collection ? collection : null;
+            // the ancestors are computed once for all of them, not for each of them again
+            var scope = conditional is not null ? ComputeScope(element, conditional) : null;
 
             if (!String.IsNullOrEmpty(pseudoSelector))
             {
                 element = element.Pseudo(pseudoSelector!.TrimStart(':')) ?? element;
             }
 
-            declarations.SetDeclarations(styles.ComputeExplicitStyle(element));
+            declarations.SetDeclarations(ComputeExplicit(element, element is IPseudoElement ? scope : scope?.Parent));
 
             foreach (var ancestor in ancestors)
             {
-                declarations.UpdateDeclarations(styles.ComputeExplicitStyle(ancestor));
+                scope = scope?.Parent;
+                declarations.UpdateDeclarations(ComputeExplicit(ancestor, scope?.Parent));
             }
 
             return declarations;
+
+            ICssStyleDeclaration ComputeExplicit(IElement node, ContainerScope? parent) =>
+                styles.ComputeExplicitStyle(node, null, out _, conditional is not null ? new RuleConditions(node, conditional, () => parent) : null);
         }
 
         private static ICssStyleDeclaration GetComputedDeclarations(IStyleCollection styles, IElement element, String? pseudoSelector)
@@ -119,19 +126,92 @@ namespace AngleSharp.Css
                 nodes.Push(ancestor);
             }
 
+            var collection = styles as StyleCollection;
+            var scope = default(ContainerScope);
+
             while (nodes.Count > 0)
             {
                 var node = nodes.Pop();
-                // a shadow host is also styled by the :host rules of its shadow tree
-                var explicitStyle = node is not IPseudoElement && node.ShadowRoot is { } shadowRoot && styles is StyleCollection &&
-                    shadowRoot.GetStyleCollection(styles.Device) is StyleCollection shadowStyles
-                    ? styles.ComputeHostStyle(shadowStyles, node)
-                    : styles.ComputeExplicitStyle(node);
-                var context = new CssComputeContext(styles.Device, ctx, explicitStyle, parent, (styles as StyleCollection)?.GetRegistrations());
-                parent = explicitStyle.PrepareComputedDeclarations(parent!, context).Compute(context).Blockify(node, parent);
+                // the root of a shadow tree finds its host on its own
+                var parentScope = scope;
+                var getParent = parentScope is not null ? () => parentScope : default(Func<ContainerScope?>);
+                var conditions = collection is { HasConditions: true } ? new RuleConditions(node, collection, getParent) : null;
+                parent = ComputeStyle(styles, node, parent, conditions, getParent);
+
+                if (collection is not null)
+                {
+                    scope = CreateScope(node, parent, collection, parentScope);
+                }
             }
 
             return parent!;
+        }
+
+        /// <summary>
+        /// Computes the style of an element from its explicit style and the one of its parent.
+        /// </summary>
+        private static ICssStyleDeclaration ComputeStyle(IStyleCollection styles, IElement node, ICssStyleDeclaration? parent, RuleConditions? conditions, Func<ContainerScope?>? getParent = null)
+        {
+            // a shadow host is also styled by the :host rules of its shadow tree
+            var explicitStyle = node is not IPseudoElement && node.ShadowRoot is { } shadowRoot && styles is StyleCollection &&
+                shadowRoot.GetStyleCollection(styles.Device) is StyleCollection shadowStyles
+                ? styles.ComputeHostStyle(shadowStyles, node, conditions)
+                : styles.ComputeExplicitStyle(node, null, out _, conditions);
+            return ComputeStyle(styles, node, parent, explicitStyle, getParent);
+        }
+
+        private static ICssStyleDeclaration ComputeStyle(IStyleCollection styles, IElement node, ICssStyleDeclaration? parent, ICssStyleDeclaration explicitStyle, Func<ContainerScope?>? getParent)
+        {
+            if (getParent is null && styles is StyleCollection collection)
+            {
+                getParent = () => ComputeParentScope(node, collection);
+            }
+
+            var context = new CssComputeContext(styles.Device, node.Owner?.Context, explicitStyle, parent, (styles as StyleCollection)?.GetRegistrations(), getParent);
+            return explicitStyle.PrepareComputedDeclarations(parent!, context).Compute(context).Blockify(node, parent);
+        }
+
+        private static ContainerScope CreateScope(IElement element, ICssStyleDeclaration style, StyleCollection styles, ContainerScope? parent) =>
+            new(element, style, styles, () => parent ?? ComputeParentScope(element, styles));
+
+        /// <summary>
+        /// Computes the parent of the element (for the root of a shadow tree its host, for a
+        /// pseudo-element the originating element) and its ancestors, which the conditions of
+        /// @container rules and the container units refer to.
+        /// </summary>
+        internal static ContainerScope? ComputeParentScope(IElement element, StyleCollection styles)
+        {
+            if (element is IPseudoElement pseudo)
+            {
+                return pseudo.GetHost() is { } origin ? ComputeScope(origin, styles) : null;
+            }
+            else if (element.ParentElement is { } parent)
+            {
+                return ComputeScope(parent, styles);
+            }
+
+            return element.Parent is IShadowRoot { Host: { } host } && styles.Outer is { } outer ? ComputeScope(host, outer) : null;
+        }
+
+        private static ContainerScope ComputeScope(IElement element, StyleCollection styles)
+        {
+            var nodes = new Stack<IElement>();
+            var scope = default(ContainerScope);
+
+            for (var node = element; node is not null; node = node.ParentElement)
+            {
+                nodes.Push(node);
+            }
+
+            while (nodes.Count > 0)
+            {
+                var node = nodes.Pop();
+                var parentScope = scope ?? ComputeParentScope(node, styles);
+                var conditions = styles.HasConditions ? new RuleConditions(node, styles, () => parentScope) : null;
+                scope = CreateScope(node, ComputeStyle(styles, node, parentScope?.Style, conditions, () => parentScope), styles, parentScope);
+            }
+
+            return scope!;
         }
 
         /// <summary>
@@ -161,13 +241,14 @@ namespace AngleSharp.Css
             ComputeExplicitStyle(styles, element, null, out _);
 
         /// <summary>
-        /// Computes the explicit style like ComputeExplicitStyle, and tells if one of the rules
-        /// that may match the element (its candidates) is volatile (see StyleDependencies).
+        /// Computes the explicit style like ComputeExplicitStyle, and gives the matches of the
+        /// rules that may match the element (its candidates) and are volatile (see
+        /// StyleDependencies), or null if none of them is.
         /// </summary>
-        internal static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element, Boolean[]? volatileRules, out Boolean isVolatile)
+        internal static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element, VolatileRules? volatileRules, out VolatileMatches? volatileMatches, RuleConditions? conditions = null)
         {
             var ctx = element.Owner?.Context ?? throw new InvalidOperationException("The element must be associated with a browsing context.");
-            var matches = styles.SortBySpecificity(element, volatileRules, out isVolatile);
+            var matches = styles.SortBySpecificity(element, volatileRules, out volatileMatches, conditions);
             var computedStyle = new CssStyleDeclaration(ctx, CountDeclarations(matches));
             var i = 0;
 
@@ -184,7 +265,7 @@ namespace AngleSharp.Css
             }
 
             ApplyImportantLayerOrder(computedStyle, matches);
-            ReturnMatches(styles, matches);
+            ReturnMatches(matches);
             ApplyPartRules(styles, element, computedStyle);
 
             if (element is IHtmlElement || element is ISvgElement)
@@ -192,7 +273,11 @@ namespace AngleSharp.Css
                 computedStyle.SetDeclarations(element.GetStyleIfDeclared());
             }
 
-            ApplyAnimatedValues(computedStyle, element, ctx);
+            if (conditions is not { IsStarting: true })
+            {
+                ApplyAnimatedValues(computedStyle, element, ctx);
+            }
+
             computedStyle.TrimExcess();
             return computedStyle;
         }
@@ -235,10 +320,44 @@ namespace AngleSharp.Css
         /// <returns>The style declaration containing all the declarations.</returns>
         public static ICssStyleDeclaration ComputeDeclarationsWithParent(this IStyleCollection styles, IElement element, ICssStyleDeclaration parentComputedStyle)
         {
-            var ctx = element.Owner?.Context;
-            var explicitStyle = styles.ComputeExplicitStyle(element);
-            var context = new CssComputeContext(styles.Device, ctx, explicitStyle, parentComputedStyle, (styles as StyleCollection)?.GetRegistrations());
-            return explicitStyle.PrepareComputedDeclarations(parentComputedStyle, context).Compute(context).Blockify(element, parentComputedStyle);
+            var parent = default(ContainerScope);
+            return styles.ComputeDeclarationsWithParent(element, parentComputedStyle, ref parent);
+        }
+
+        /// <summary>
+        /// Computes the declarations like ComputeDeclarationsWithParent, also with the parent as a
+        /// container if it is known, which becomes the element for its children.
+        /// </summary>
+        internal static ICssStyleDeclaration ComputeDeclarationsWithParent(this IStyleCollection styles, IElement element, ICssStyleDeclaration parentComputedStyle, ref ContainerScope? scope)
+        {
+            var collection = styles as StyleCollection;
+            var parentScope = scope;
+            var getParent = parentScope is not null ? () => parentScope : default(Func<ContainerScope?>);
+            var conditions = collection is { HasConditions: true } ? new RuleConditions(element, collection, getParent) : null;
+            var style = ComputeStyle(styles, element, parentComputedStyle, styles.ComputeExplicitStyle(element, null, out _, conditions), getParent);
+            scope = collection is not null ? CreateScope(element, style, collection, parentScope) : null;
+            return style;
+        }
+
+        /// <summary>
+        /// Computes the declarations for the given element including the rules in @starting-style,
+        /// i.e., the values its transitions start from when it is shown for the first time (CSS
+        /// Transitions 2, 3.3). These rules are not part of any other computed style.
+        /// </summary>
+        /// <param name="styles">The styles to use.</param>
+        /// <param name="element">The element (or pseudo-element) that is questioned.</param>
+        /// <param name="parentComputedStyle">The computed style of its parent, if any.</param>
+        /// <returns>The style declaration, or null if no rule in @starting-style applies.</returns>
+        public static ICssStyleDeclaration? ComputeStartingDeclarations(this IStyleCollection styles, IElement element, ICssStyleDeclaration? parentComputedStyle)
+        {
+            if (styles is not StyleCollection collection)
+            {
+                return null;
+            }
+
+            var conditions = new RuleConditions(element, collection) { IsStarting = true };
+            var style = ComputeStyle(styles, element, parentComputedStyle, conditions);
+            return conditions.HasStarting ? style : null;
         }
 
         /// <summary>
@@ -249,20 +368,29 @@ namespace AngleSharp.Css
         /// <param name="styles">The styles of the host's own tree.</param>
         /// <param name="shadowStyles">The styles of the shadow tree, scoped to the host.</param>
         /// <param name="host">The shadow host.</param>
+        /// <param name="conditions">The conditions of the @container and @starting-style rules, if any.</param>
         /// <returns>Returns the explicit read-only style declaration.</returns>
-        internal static ICssStyleDeclaration ComputeHostStyle(this IStyleCollection styles, StyleCollection shadowStyles, IElement host)
+        internal static ICssStyleDeclaration ComputeHostStyle(this IStyleCollection styles, StyleCollection shadowStyles, IElement host, RuleConditions? conditions = null)
         {
-            var shadowMatches = MatchHost(shadowStyles, host);
+            var shadowConditions = !shadowStyles.HasConditions ? null : conditions?.For(shadowStyles) ??
+                new RuleConditions(host, shadowStyles, () => styles is StyleCollection own ? ComputeParentScope(host, own) : null);
+            var shadowMatches = MatchHost(shadowStyles, host, shadowConditions);
+
+            if (conditions is not null && shadowConditions is { HasStarting: true })
+            {
+                conditions.HasStarting = true;
+            }
+
 
             if (shadowMatches.Count == 0)
             {
-                return styles.ComputeExplicitStyle(host);
+                return styles.ComputeExplicitStyle(host, null, out _, conditions);
             }
 
             var ctx = host.Owner?.Context ?? throw new InvalidOperationException("The element must be associated with a browsing context.");
             var shadowStyle = new CssStyleDeclaration(ctx);
             var computedStyle = new CssStyleDeclaration(ctx);
-            var matches = styles.SortBySpecificity(host);
+            var matches = styles.SortBySpecificity(host, null, out _, conditions);
             var i = 0;
 
             foreach (var match in shadowMatches)
@@ -286,10 +414,15 @@ namespace AngleSharp.Css
             }
 
             ApplyImportantLayerOrder(computedStyle, matches);
-            ReturnMatches(styles, matches);
+            ReturnMatches(matches);
             computedStyle.SetDeclarations(host.GetStyleIfDeclared());
             computedStyle.SetDeclarations(shadowStyle.Where(m => m.IsImportant).ToList());
-            ApplyAnimatedValues(computedStyle, host, ctx);
+
+            if (conditions is not { IsStarting: true })
+            {
+                ApplyAnimatedValues(computedStyle, host, ctx);
+            }
+
             return computedStyle;
         }
 
@@ -349,29 +482,92 @@ namespace AngleSharp.Css
             declaration.HasImportantDeclarations() :
             style.Any(m => m.IsImportant);
 
-        private static List<RuleMatch> MatchHost(StyleCollection shadowStyles, IElement host)
+        private static List<RuleMatch> MatchHost(StyleCollection shadowStyles, IElement host, RuleConditions? conditions)
         {
             var rules = shadowStyles.GetRules();
             var matches = new List<RuleMatch>();
 
             for (var i = shadowStyles.GetDefaultRuleCount(); i < rules.Count; i++)
             {
-                if (rules[i] is CssStyleRule rule && rule.TryMatchHost(host, out var specificity))
+                if (rules[i] is CssStyleRule rule && rule.TryMatchHost(host, out var specificity) && Applies(shadowStyles.GetCondition(i), conditions))
                 {
-                    matches.Add(new RuleMatch(rule, false, shadowStyles.GetLayerRank(i), specificity, matches.Count));
+                    var rank = shadowStyles.GetLayerRank(i);
+                    matches.Add(new RuleMatch(rule, false, rank, specificity, matches.Count));
+                    AddHostDeclarations(rule.Rules, shadowStyles, rank, specificity, matches, conditions);
                 }
             }
 
+            FindStarting(matches, conditions);
             matches.Sort(RuleMatchComparer.Instance);
             return matches;
+        }
+
+        /// <summary>
+        /// Adds the declarations nested in a matching :host rule: the ones after a nested rule,
+        /// and the ones in group rules.
+        /// </summary>
+        private static void AddHostDeclarations(ICssRuleList rules, StyleCollection styles, Int32 layerRank, Priority specificity, List<RuleMatch> matches, RuleConditions? conditions)
+        {
+            foreach (var rule in rules)
+            {
+                if (rule is CssStyleRule { Selector: NestedDeclarationsSelector } declarations)
+                {
+                    matches.Add(new RuleMatch(declarations, false, layerRank, specificity, matches.Count));
+                }
+                else if (rule is not ICssStyleRule && rule is not ICssScopeRule && GetNestedRules(rule, styles, layerRank, conditions, out var nestedRank) is { } nested)
+                {
+                    AddHostDeclarations(nested, styles, nestedRank, specificity, matches, conditions);
+                }
+            }
+        }
+
+        private static Boolean Applies(RuleCondition? condition, RuleConditions? conditions) =>
+            condition is null || (conditions is not null && condition.Applies(conditions));
+
+        /// <summary>
+        /// Remembers if one of the matching rules is in @starting-style.
+        /// </summary>
+        private static void FindStarting(List<RuleMatch> matches, RuleConditions? conditions)
+        {
+            if (conditions is not { IsStarting: true })
+            {
+                return;
+            }
+
+            foreach (var match in matches)
+            {
+                for (var rule = match.Rule.Parent; rule is not null && !conditions.HasStarting; rule = rule.Parent)
+                {
+                    conditions.HasStarting = rule is ICssStartingStyleRule;
+                }
+            }
         }
 
         private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element) =>
             SortBySpecificity(styles, element, null, out _);
 
-        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element, Boolean[]? volatileRules, out Boolean isVolatile)
+        /// <summary>
+        /// Gets if the volatile rules match the element as they did when its explicit style was
+        /// computed, i.e., the style is still the same.
+        /// </summary>
+        internal static Boolean HasSameVolatileMatches(this StyleCollection styles, IElement element, VolatileRules volatileRules, VolatileMatches volatileMatches, RuleConditions? conditions)
         {
-            isVolatile = false;
+            var scope = styles.Scope ?? element.Owner?.DocumentElement;
+            var matches = TakeMatches();
+
+            foreach (var i in volatileMatches.GetCandidates(volatileRules, element is IPseudoElement))
+            {
+                MatchCandidate(styles, i, element, scope, matches, ref conditions);
+            }
+
+            var isSame = volatileMatches.IsSame(matches);
+            ReturnMatches(matches);
+            return isSame;
+        }
+
+        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element, VolatileRules? volatileRules, out VolatileMatches? volatileMatches, RuleConditions? conditions = null)
+        {
+            volatileMatches = null;
             // Resolving the scope once is equivalent to letting every TryMatch call
             // fall back to it, but avoids re-reading DocumentElement per rule.
             var scope = (styles as StyleCollection)?.Scope ?? element.Owner?.DocumentElement;
@@ -379,24 +575,28 @@ namespace AngleSharp.Css
 
             if (styles is StyleCollection collection)
             {
-                var rules = collection.GetRules();
-                var defaultRuleCount = collection.GetDefaultRuleCount();
-                var candidates = collection.GetIndex().GetCandidates(element);
+                var candidates = collection.GetIndex().GetCandidates(element).GetEnumerator();
+                var recorder = default(VolatileMatches.Recorder);
+
                 // not sized for the candidates: the unkeyed rules (e.g., [data-theme] or :root)
                 // are candidates for every element, but only a few of them match; the list
                 // is reused from element to element instead
-                matches = collection.TakeMatches();
+                matches = TakeMatches();
 
                 // the candidates keep the order of the rules, as required by the cascade
-                foreach (var i in candidates)
+                while (candidates.MoveNext())
                 {
+                    var i = candidates.Current;
+                    var start = matches.Count;
+                    MatchCandidate(collection, i, element, scope, matches, ref conditions);
+
                     if (volatileRules is not null && volatileRules[i])
                     {
-                        isVolatile = true;
+                        recorder.Add(i, candidates.IsGrouped, matches, start);
                     }
-
-                    MapPriority(rules[i], element, scope, collection.Device, i < defaultRuleCount, collection.GetLayerRank(i), matches);
                 }
+
+                volatileMatches = recorder.Create();
             }
             else
             {
@@ -404,15 +604,62 @@ namespace AngleSharp.Css
 
                 foreach (var rule in styles)
                 {
-                    MapPriority(rule, element, scope, styles.Device, false, 0, matches);
+                    MapPriority(rule, element, scope, styles, false, 0, matches, null);
                 }
             }
 
+            FindStarting(matches, conditions);
             // OrderBy is a stable sort; the index tie-break reproduces that for
             // rules that share the same specificity.
             matches.Sort(RuleMatchComparer.Instance);
             return matches;
         }
+
+        /// <summary>
+        /// Adds the matches of the rule at the given index of the collection.
+        /// </summary>
+        private static void MatchCandidate(StyleCollection collection, Int32 index, IElement element, IElement? scope, List<RuleMatch> matches, ref RuleConditions? conditions)
+        {
+            var rule = collection.GetRules()[index];
+
+            if (conditions is null && collection.HasConditions)
+            {
+                conditions = new RuleConditions(element, collection);
+            }
+
+            // most rules do not match, which is known without looking for a container
+            if (collection.GetCondition(index) is { } condition &&
+                ((rule.Rules.Length == 0 && !rule.TryMatch(element, scope, out _)) || !Applies(condition, conditions)))
+            {
+                return;
+            }
+
+            MapPriority(rule, element, scope, collection, index < collection.GetDefaultRuleCount(), collection.GetLayerRank(index), matches, conditions);
+        }
+
+        /// <summary>
+        /// Takes the list for the rules matching an element, which is reused from element to
+        /// element on a thread instead of growing a new one each time. Computing the style of
+        /// another element meanwhile (e.g. of a container) gets a new one.
+        /// </summary>
+        private static List<RuleMatch> TakeMatches()
+        {
+            var matches = _matches ?? new List<RuleMatch>();
+            _matches = null;
+            return matches;
+        }
+
+        /// <summary>
+        /// Gives back the list from TakeMatches once the element's style is computed.
+        /// </summary>
+        private static void ReturnMatches(List<RuleMatch> matches)
+        {
+            matches.Clear();
+            _matches = matches;
+        }
+
+        [ThreadStatic]
+        private static List<RuleMatch>? _matches;
 
         /// <summary>
         /// Counts the declarations of the matching rules: the cascade keeps at most
@@ -461,44 +708,65 @@ namespace AngleSharp.Css
                 }
             }
 
-            ReturnMatches(outer, matches);
+            ReturnMatches(matches);
         }
 
-        private static void ReturnMatches(IStyleCollection styles, List<RuleMatch> matches)
-        {
-            if (styles is StyleCollection collection)
-            {
-                collection.ReturnMatches(matches);
-            }
-        }
-
-        private static void MapPriority(ICssStyleRule rule, IElement element, IElement? scope, IRenderDevice? device, Boolean isDefault, Int32 layerRank, List<RuleMatch> matches)
+        private static void MapPriority(ICssStyleRule rule, IElement element, IElement? scope, IStyleCollection styles, Boolean isDefault, Int32 layerRank, List<RuleMatch> matches, RuleConditions? conditions)
         {
             if (rule.TryMatch(element, scope, out var specificity))
             {
                 matches.Add(new RuleMatch(rule, isDefault, layerRank, specificity, matches.Count));
             }
 
-            MapNestedPriorities(rule.Rules, element, scope, device, isDefault, layerRank, matches);
+            if (rule.Rules.Length > 0)
+            {
+                // the nested rules ask for the same matches of the rules they are nested in
+                using (NestedMatches.Begin())
+                {
+                    MapNestedPriorities(rule.Rules, element, scope, styles, isDefault, layerRank, matches, conditions);
+                }
+            }
         }
 
-        private static void MapNestedPriorities(ICssRuleList subRules, IElement element, IElement? scope, IRenderDevice? device, Boolean isDefault, Int32 layerRank, List<RuleMatch> matches)
+        private static void MapNestedPriorities(ICssRuleList subRules, IElement element, IElement? scope, IStyleCollection styles, Boolean isDefault, Int32 layerRank, List<RuleMatch> matches, RuleConditions? conditions)
         {
             for (var i = 0; i < subRules.Length; i++)
             {
-                switch (subRules[i])
+                if (subRules[i] is ICssStyleRule style)
                 {
-                    case ICssStyleRule style:
-                        MapPriority(style, element, scope, device, isDefault, layerRank, matches);
-                        break;
-                    // a conditional group rule nested in a style rule, e.g. .a { @media (...) { ... } }
-                    case ICssMediaRule media when device is null || media.IsValid(device):
-                        MapNestedPriorities(media.Rules, element, scope, device, isDefault, layerRank, matches);
-                        break;
-                    case ICssSupportsRule supports when device is null || supports.IsValid(device):
-                        MapNestedPriorities(supports.Rules, element, scope, device, isDefault, layerRank, matches);
-                        break;
+                    MapPriority(style, element, scope, styles, isDefault, layerRank, matches, conditions);
                 }
+                else if (GetNestedRules(subRules[i], styles, layerRank, conditions, out var nestedRank) is { } nested)
+                {
+                    MapNestedPriorities(nested, element, scope, styles, isDefault, nestedRank, matches, conditions);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the rules of a group rule nested in a style rule, e.g. .a { @media (...) { ... } },
+        /// if they apply.
+        /// </summary>
+        private static ICssRuleList? GetNestedRules(ICssRule rule, IStyleCollection styles, Int32 layerRank, RuleConditions? conditions, out Int32 nestedRank)
+        {
+            var device = styles.Device;
+            nestedRank = layerRank;
+
+            switch (rule)
+            {
+                case ICssMediaRule media when device is null || media.IsValid(device):
+                    return media.Rules;
+                case ICssSupportsRule supports when device is null || supports.IsValid(device):
+                    return supports.Rules;
+                case ICssScopeRule scope:
+                    return scope.Rules;
+                case ICssLayerRule { IsStatement: false } layer:
+                    nestedRank = (styles as StyleCollection)?.GetNestedLayerRank(layer) ?? layerRank;
+                    return layer.Rules;
+                case ICssContainerRule or ICssStartingStyleRule when conditions is not null && conditions.Applies((ICssGroupingRule)rule):
+                    return ((ICssGroupingRule)rule).Rules;
+                default:
+                    return null;
             }
         }
 

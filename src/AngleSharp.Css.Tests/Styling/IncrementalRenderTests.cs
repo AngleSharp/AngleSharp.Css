@@ -25,6 +25,7 @@ namespace AngleSharp.Css.Tests.Styling
             .s + .t { padding-top: 2px } .s ~ div .u { border-top: 1px solid blue }
             .x:not(.y) { font-weight: 700 } :is(.p .q) { text-decoration: underline }
             .n { .m { color: green } & > .k { color: purple } }
+            .ng { @layer z { > .gk { color: gray } } @scope (& > .sc) { span { color: pink } } u { color: aqua } }
             .h:has(.hh) { background-color: yellow } [data-x] span { letter-spacing: 1px }
             #idd .c2 { word-spacing: 2px } li:first-child { font-style: italic } li + li { margin-top: 1px }
             p:empty { display: none } .w { width: inherit } input:checked + label { color: orange }
@@ -33,7 +34,9 @@ namespace AngleSharp.Css.Tests.Styling
             .pc:hover { color: navy } .fc:first-child { color: maroon }
             .root { padding-left: var(--z, 1px) } .hidden { display: none }
             #pop:popover-open + span { color: coral } dialog:modal ~ span { color: gold }
-            .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }";
+            .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }
+            .cq { container-type: inline-size; width: 400px } @container (width > 300px) { .ci { color: teal } }
+            .lh { width: 2lh; height: 2rlh; margin-top: 10vi } .cu { padding-left: 10cqw } .ci { @container style(--mode: on) { margin-left: 5px } } .cl { color: red; b { color: blue } color: tomato }";
 
         private const String Body = @"
             <div id=root class=root>
@@ -41,6 +44,7 @@ namespace AngleSharp.Css.Tests.Styling
               <div id=d2 class=s></div><div id=d3 class=t><div><span id=u class=u>u</span></div></div>
               <span id=x class=x>x</span>
               <div id=n class=n><div id=m class=m><span class=k id=k>k</span></div><span class=k id=k2>k2</span></div>
+              <div id=ng class=ng><span class=gk id=gk>g</span><div class=sc id=sc><span id=scs>s</span></div><i><u id=gu>u</u></i></div>
               <div id=h class=h><span id=hh>hh</span></div>
               <div id=dx><span id=sx>sx</span></div>
               <div id=ic><span class=c2 id=c2>c2</span></div>
@@ -56,6 +60,8 @@ namespace AngleSharp.Css.Tests.Styling
               <dialog id=dlg>d</dialog><span id=afterdlg>a</span>
               <div class=fw><a id=fa href='#f'>f</a><span id=afterfa>a</span></div>
               <a id=ln><b id=lnb>b</b></a>
+              <div id=cq class=cq><p id=cp><span class=ci id=ci>c</span><i><u class=cu id=cu>c</u></i></p></div><div id=cl>c</div>
+              <div id=lhp><span class=lh id=lh>l</span></div>
             </div>";
 
         private static IEnumerable<TestCaseData> Changes()
@@ -71,7 +77,18 @@ namespace AngleSharp.Css.Tests.Styling
             yield return Change("class in :not()", d => E(d, "x").ClassList.Add("y"));
             yield return Change("class in :is()", d => E(d, "d1").ClassList.Add("p"));
             yield return Change("class of a nesting rule", d => E(d, "n").ClassList.Remove("n"));
+            yield return Change("class of a rule with group rules", d => E(d, "ng").ClassList.Remove("ng"));
+            yield return Change("class of a rule in a nested layer", d => E(d, "gk").ClassList.Remove("gk"));
+            yield return Change("class of a nested scope", d => E(d, "sc").ClassList.Remove("sc"));
             yield return Change("class of a nested rule", d => E(d, "m").ClassList.Remove("m"));
+            yield return Change("line height of a parent", d => E(d, "lhp").GetStyle().SetProperty("line-height", "30px"));
+            yield return Change("line height of the root", d => d.DocumentElement.SetAttribute("style", "line-height: 40px"));
+            yield return Change("writing mode of the root", d => d.DocumentElement.SetAttribute("style", "writing-mode: vertical-rl"));
+            yield return Change("size of a container", d => E(d, "cq").GetStyle().SetProperty("width", "200px"));
+            yield return Change("type of a container", d => E(d, "cq").ClassList.Remove("cq"));
+            yield return Change("custom property of a style query", d => E(d, "cq").GetStyle().SetProperty("--mode", "on"));
+            yield return Change("condition of a container rule", d => Sheet0(d).Rules.OfType<ICssContainerRule>().First().ConditionText = "(width > 500px)");
+            yield return Change("class of a rule with declarations after a nested one", d => E(d, "cl").ClassList.Add("cl"));
             yield return Change("class in :has()", d => E(d, "hh").ClassList.Add("hh"));
             yield return Change("attribute of an ancestor", d => E(d, "dx").SetAttribute("data-x", "1"));
             yield return Change("id of an ancestor", d => E(d, "ic").Id = "idd", repeatable: false);
@@ -195,12 +212,29 @@ namespace AngleSharp.Css.Tests.Styling
             Assert.AreEqual(1, builder.ElementsMatched);
             Assert.AreEqual(1, builder.StylesComputed);
 
-            // an inherited value is computed for the whole subtree, but nothing is matched again
+            // an inherited value is computed where it is declared, but the items hide it from
+            // the elements in them, and nothing is matched again
             E(document, "top").GetStyle().SetProperty("color", "blue");
             window.Render(E(document, "top"), parent);
 
             Assert.AreEqual(1, builder.ElementsMatched);
+            Assert.AreEqual(51, builder.StylesComputed);
+            AssertSameAsFresh(document, "an inherited value the items declare");
+
+            // the elements only pass on some inherited values, i.e., are not computed again
+            E(document, "top").GetStyle().SetProperty("cursor", "pointer");
+            var span = Find(window.Render(), "top").Children.First().Children.OfType<ElementRenderNode>().First();
+
+            Assert.AreEqual(1, builder.StylesComputed);
+            Assert.AreEqual("pointer", span.ComputedStyle.GetPropertyValue("cursor"));
+            AssertSameAsFresh(document, "an inherited value passed on");
+
+            // but others are looked at when computing them
+            E(document, "top").GetStyle().SetProperty("font-size", "30px");
+            window.Render();
+
             Assert.AreEqual(101, builder.StylesComputed);
+            AssertSameAsFresh(document, "the font size");
         }
 
         [Test]
@@ -317,6 +351,214 @@ namespace AngleSharp.Css.Tests.Styling
             pop.SetAttribute("popover", "");
             pop.ShowPopover();
             AssertSameAsFresh(document, "a popover again, shown");
+        }
+
+        [Test]
+        public void VolatileRulesOnlyMatchTheirCandidatesAgain()
+        {
+            var html = new StringBuilder("<style>.b { color: red } .h:hover { color: blue } .o:hover .i, .i { color: green } .i.j { color: gray }</style><div id=top class=o>");
+
+            for (var i = 0; i < 50; i++)
+            {
+                html.Append("<b class=h id=h").Append(i).Append(">x</b><i class='i j'>y</i>");
+            }
+
+            var document = Parse(html.Append("</div>").ToString());
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            window.Render();
+            window.Render();
+
+            Assert.AreEqual(0, builder.ElementsMatched);
+            Assert.AreEqual(0, builder.StylesComputed);
+
+            // the state is not followed by the DOM, but the element has other matches
+            E(document, "h7").SetPseudoClass("hover");
+            Assert.AreEqual("rgba(0, 0, 255, 1)", Find(window.Render(), "h7").ComputedStyle.GetPropertyValue("color"));
+            Assert.AreEqual(1, builder.StylesComputed);
+
+            // the same rule matches, but by the selector of its list with a higher specificity
+            E(document, "top").SetPseudoClass("hover");
+            AssertSameAsFresh(document, "hovered parent");
+
+            E(document, "h7").SetPseudoClass("hover", false);
+            E(document, "top").SetPseudoClass("hover", false);
+            AssertSameAsFresh(document, "not hovered any more");
+        }
+
+        [Test]
+        public void AnElementBecomingACandidateOfAVolatileRuleIsMatchedByIt()
+        {
+            var document = Parse("<style>.o .h:hover { color: blue }</style><div id=top><b class=h id=h>x</b></div>");
+            E(document, "h").SetPseudoClass("hover");
+            AssertSameAsFresh(document, "initial");
+            E(document, "top").ClassList.Add("o");
+            Assert.AreEqual("rgba(0, 0, 255, 1)", Find(document.DefaultView.Render(), "h").ComputedStyle.GetPropertyValue("color"));
+            E(document, "top").ClassList.Remove("o");
+            AssertSameAsFresh(document, "no candidate any more");
+        }
+
+        [Test]
+        public void TogglingAClassOfAnAncestorOnlyMatchesTheSubjectsOfItsRules()
+        {
+            var html = new StringBuilder("<style>.dark .card { color: white } .dark .card.on::before { content: 'x' }</style><div id=top>");
+
+            for (var i = 0; i < 50; i++)
+            {
+                html.Append(i % 10 == 0 ? "<p class='card on'>x</p>" : "<p class=other>y</p>");
+            }
+
+            var document = Parse(html.Append("</div>").ToString());
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            window.Render();
+            E(document, "top").ClassList.Add("dark");
+            window.Render();
+
+            // the element and the five cards in it
+            Assert.AreEqual(6, builder.ElementsMatched);
+            AssertSameAsFresh(document, "dark");
+            E(document, "top").ClassList.Remove("dark");
+            AssertSameAsFresh(document, "light");
+        }
+
+        [Test]
+        public void PseudoElementsAreKeptAndFollowTheirElement()
+        {
+            var document = Parse("<style>b::before { content: 'x'; margin-left: 1em } .h:hover::after { content: 'y' } .n::before { content: none }</style><div id=top><b class=h id=b>x</b><b>y</b></div>");
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            window.Render();
+            window.Render();
+            Assert.AreEqual(0, builder.StylesComputed);
+
+            E(document, "b").SetPseudoClass("hover");
+            AssertSameAsFresh(document, "an ::after by a state");
+            E(document, "top").GetStyle().SetProperty("color", "red");
+            AssertSameAsFresh(document, "a value the pseudo-elements pass on");
+            E(document, "top").GetStyle().SetProperty("font-size", "30px");
+            AssertSameAsFresh(document, "the font size");
+            E(document, "b").ClassList.Add("n");
+            AssertSameAsFresh(document, "without content");
+            StyleRule(document, "b::before").Style.SetProperty("content", "'z'");
+            AssertSameAsFresh(document, "another content");
+            StyleRule(document, "b::before").Style.RemoveProperty("content");
+            AssertSameAsFresh(document, "no rule with content");
+            StyleRule(document, "b::before").Style.SetProperty("content", "'z'");
+            AssertSameAsFresh(document, "content again");
+        }
+
+        [Test]
+        public void ChangingARuleOnlyComputesTheElementsItStyles()
+        {
+            var html = new StringBuilder("<style>.a { margin-left: 1px } .b { color: red }</style>");
+
+            for (var i = 0; i < 50; i++)
+            {
+                html.Append("<p class=").Append(i < 3 ? "a" : "b").Append(">x</p>");
+            }
+
+            var document = Parse(html.ToString());
+            var window = document.DefaultView;
+            var builder = RenderTreeBuilder.GetInstance(window);
+            window.Render();
+
+            StyleRule(document, ".a").Style.SetProperty("margin-left", "2px");
+            window.Render();
+            Assert.AreEqual(3, builder.StylesComputed);
+            AssertSameAsFresh(document, "changed rule");
+
+            Sheet0(document).Insert(".none { color: blue }", 0);
+            window.Render();
+            Assert.AreEqual(0, builder.StylesComputed);
+            AssertSameAsFresh(document, "inserted rule");
+        }
+
+        [Test]
+        public void DeclarationsOfRulesNotInUseAnyMoreDoNotChangeKeptStyles([Values] Boolean isRemoved)
+        {
+            var document = Parse("<style>.c { font-style: italic }</style><style>.c { font-style: italic }</style><p class=c><b id=b>x</b></p>");
+            var sheet = (ICssStyleSheet)document.StyleSheets[1];
+            var property = ((ICssStyleRule)sheet.Rules[0]).Style.GetProperty("font-style");
+            document.DefaultView.Render();
+
+            if (isRemoved)
+            {
+                sheet.RemoveAt(0);
+            }
+            else
+            {
+                sheet.IsDisabled = true;
+            }
+
+            // the other sheet gives the same, i.e., the computed styles are kept
+            AssertSameAsFresh(document, "not in use");
+            property.IsImportant = true;
+            AssertSameAsFresh(document, "changed priority");
+            property.Value = "oblique";
+            AssertSameAsFresh(document, "changed value");
+        }
+
+        [Test]
+        public void StylesKeptOfAnEarlierRenderFollowWhatChangedMeanwhile()
+        {
+            // the children of a closed details element are not rendered
+            var document = Parse("<details id=d open><summary>s</summary><p id=p><b id=b>x</b></p></details>");
+            AssertSameAsFresh(document, "open");
+            E(document, "d").RemoveAttribute("open");
+            AssertSameAsFresh(document, "closed");
+            E(document, "d").GetStyle().SetProperty("color", "red");
+            AssertSameAsFresh(document, "changed while closed");
+            E(document, "d").SetAttribute("open", "");
+            AssertSameAsFresh(document, "open again");
+        }
+
+        [Test]
+        public void ComputedStylesFollowTheSheetsAndTheDevice()
+        {
+            var device = new DefaultRenderDevice { ViewPortWidth = 1000, ViewPortHeight = 800 };
+            var document = Parse("<style>p { color: red } @media (min-width: 900px) { p { margin-left: 1px } }</style><style>p { color: blue }</style><p id=p>x</p>", device);
+            var sheet = (ICssStyleSheet)document.StyleSheets[1];
+
+            void Check(String color, String margin, String step)
+            {
+                var style = document.DefaultView.GetComputedStyle(E(document, "p"));
+                Assert.AreEqual(color, style.GetPropertyValue("color"), step);
+                Assert.AreEqual(margin, style.GetPropertyValue("margin-left"), step);
+            }
+
+            Check("rgba(0, 0, 255, 1)", "1px", "initial");
+            device.ViewPortWidth = 500;
+            Check("rgba(0, 0, 255, 1)", "0px", "narrow");
+            device.ViewPortWidth = 1000;
+            Check("rgba(0, 0, 255, 1)", "1px", "wide");
+            sheet.IsDisabled = true;
+            Check("rgba(255, 0, 0, 1)", "1px", "disabled");
+            sheet.IsDisabled = false;
+            Check("rgba(0, 0, 255, 1)", "1px", "enabled");
+            sheet.Media.MediaText = "print";
+            Check("rgba(255, 0, 0, 1)", "1px", "other medium");
+            Sheet0(document).Insert("#p { color: lime }", 0);
+            Check("rgba(0, 255, 0, 1)", "1px", "inserted rule");
+            StyleRule(document, "#p").Style.SetProperty("color", "blue");
+            Check("rgba(0, 0, 255, 1)", "1px", "changed declaration");
+            StyleRule(document, "#p").SelectorText = "#other";
+            Check("rgba(255, 0, 0, 1)", "1px", "changed selector");
+        }
+
+        [Test]
+        public void RulesNestedInAGroupOfAReplacedSheetAreFollowed()
+        {
+            var document = Parse("<p id=p>x</p>");
+            var sheet = new CssStyleSheet(document.DefaultView);
+            sheet.ReplaceSync("@media all { p { color: red } }");
+            document.GetAdoptedStyleSheets().Add(sheet);
+            AssertSameAsFresh(document, "initial");
+
+            var rule = (ICssStyleRule)((ICssMediaRule)sheet.Rules[0]).Rules[0];
+            Assert.AreSame(sheet, rule.Owner);
+            rule.Style.SetProperty("color", "blue");
+            Assert.AreEqual("rgba(0, 0, 255, 1)", Find(document.DefaultView.Render(), "p").ComputedStyle.GetPropertyValue("color"));
         }
 
         private static IDocument Parse(DefaultRenderDevice device = null) =>

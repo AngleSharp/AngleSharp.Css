@@ -261,6 +261,30 @@ namespace AngleSharp.Css.Tests.Styling
         }
 
         [Test]
+        public void SpecifiedStyleBuiltByAnotherThreadMeanwhileIsFound()
+        {
+            // the more nodes, the more likely one is built between the two checks of another thread
+            var html = String.Concat(Enumerable.Range(0, 5000).Select(i => "<p>x</p>"));
+            var body = (ElementRenderNode)Find(Parse($"<div id=parent>{html}</div>").DefaultView.Render(), "parent");
+            var nodes = body.Children.OfType<ElementRenderNode>().ToArray();
+            var results = new ICssStyleDeclaration[4][];
+
+            using (var barrier = new System.Threading.Barrier(results.Length))
+            {
+                // the tasks rethrow here, an exception in a thread would end the test run
+                var tasks = Enumerable.Range(0, results.Length).Select(i => System.Threading.Tasks.Task.Factory.StartNew(() =>
+                {
+                    barrier.SignalAndWait();
+                    results[i] = nodes.Select(m => m.SpecifiedStyle).ToArray();
+                }, System.Threading.Tasks.TaskCreationOptions.LongRunning)).ToArray();
+                System.Threading.Tasks.Task.WaitAll(tasks);
+            }
+
+            Assert.AreEqual(5000, nodes.Length);
+            Assert.IsTrue(results.All(m => m.SequenceEqual(results[0])));
+        }
+
+        [Test]
         public void CascadedStyleOfARenderedPseudoElementIsItsSpecifiedStyle()
         {
             var tree = Parse("<style>#target::before { content: 'x'; color: red }</style><div id=target>y</div>").DefaultView.Render();

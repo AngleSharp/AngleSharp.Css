@@ -1,8 +1,10 @@
 namespace AngleSharp.Css.Tests.Values
 {
+    using AngleSharp.Css.Dom;
     using AngleSharp.Css.Values;
     using NUnit.Framework;
     using System;
+    using static CssConstructionFunctions;
 
     [TestFixture]
     public class UnitConversionTests
@@ -285,6 +287,95 @@ namespace AngleSharp.Css.Tests.Values
             var v = default(CssAngleValue);
             var r = CssAngleValue.TryParse(s, out v);
             Assert.IsFalse(r);
+        }
+
+        [TestCase("width", "400PX", "400px")]
+        [TestCase("width", "1.5Em", "1.5em")]
+        [TestCase("width", "1E1EM", "10em")]
+        [TestCase("width", "10CqMin", "10cqmin")]
+        [TestCase("width", "4\\000050X", "4px")]
+        [TestCase("width", "4\\50 X", "4px")]
+        [TestCase("width", "4\\70 x", "4px")]
+        [TestCase("width", "4\\70x", "4px")]
+        [TestCase("width", "4p\\78", "4px")]
+        [TestCase("width", "1.5p\\78", "1.5px")]
+        [TestCase("margin", "4p\\78  5px", "4px 5px")]
+        [TestCase("width", "10Q", "10q")]
+        [TestCase("width", "calc(1PX + 2Px)", "calc(1px + 2px)")]
+        [TestCase("transition-duration", "200MS", "200ms")]
+        [TestCase("transition-duration", "2S", "2s")]
+        [TestCase("transform", "rotate(45DEG)", "rotate(45deg)")]
+        [TestCase("grid-template-columns", "1FR 20PX", "1fr 20px")]
+        public void UnitsInDeclarationsAreCaseInsensitive(String name, String value, String expected)
+        {
+            var sheet = ParseStyleSheet($"a {{ {name}: {value} }}");
+            var rule = (ICssStyleRule)sheet.Rules[0];
+            Assert.AreEqual(expected, rule.Style.GetPropertyValue(name));
+        }
+
+        [TestCase("q")]
+        [TestCase("cap")]
+        [TestCase("ic")]
+        [TestCase("lh")]
+        [TestCase("rex")]
+        [TestCase("rcap")]
+        [TestCase("rch")]
+        [TestCase("ric")]
+        [TestCase("rlh")]
+        [TestCase("vi")]
+        [TestCase("vb")]
+        [TestCase("svi")]
+        [TestCase("svb")]
+        [TestCase("lvi")]
+        [TestCase("lvb")]
+        [TestCase("dvi")]
+        [TestCase("dvb")]
+        public void LengthUnitsAreKept(String unit)
+        {
+            Assert.IsTrue(CssLengthValue.TryParse("2" + unit, out var length));
+            Assert.AreEqual("2" + unit, length.CssText);
+            var device = new DefaultRenderDevice { ViewPortWidth = 400, ViewPortHeight = 300, FontSize = 16 };
+            var pixels = length.ToPixel(device, RenderMode.Horizontal);
+            Assert.Greater(pixels, 0.0);
+            Assert.AreEqual(2.0, new CssLengthValue(pixels).To(length.Type, device, RenderMode.Horizontal), 1e-9);
+        }
+
+        [Test]
+        public void QuarterMillimetersAreAbsolute()
+        {
+            var length = new CssLengthValue(40.0, CssLengthValue.Unit.Q);
+            Assert.IsTrue(length.IsAbsolute);
+            Assert.AreEqual(new CssLengthValue(1.0, CssLengthValue.Unit.Cm).ToPixel(null), length.ToPixel(null), 1e-9);
+        }
+
+        [Test]
+        public void UnitsInMediaQueriesAreCaseInsensitive()
+        {
+            var sheet = ParseStyleSheet("@media (min-width: 400PX) and (min-resolution: 2DPPX) { }");
+            var rule = (ICssMediaRule)sheet.Rules[0];
+            Assert.AreEqual("(min-width: 400px) and (min-resolution: 2dppx)", rule.Media.MediaText);
+        }
+
+        [TestCase("hz", CssFrequencyValue.Unit.Hz)]
+        [TestCase("Hz", CssFrequencyValue.Unit.Hz)]
+        [TestCase("kHz", CssFrequencyValue.Unit.Khz)]
+        [TestCase("KHZ", CssFrequencyValue.Unit.Khz)]
+        [TestCase("\u212AHz", CssFrequencyValue.Unit.None)]
+        [TestCase(null, CssFrequencyValue.Unit.None)]
+        public void FrequencyUnitsAreAsciiCaseInsensitive(String unit, CssFrequencyValue.Unit expected)
+        {
+            Assert.AreEqual(expected, CssFrequencyValue.GetUnit(unit));
+        }
+
+        [Test]
+        public void UnitsAreCaseInsensitiveWhenParsingValues()
+        {
+            Assert.IsTrue(CssLengthValue.TryParse("12PX", out var length));
+            Assert.AreEqual("12px", length.CssText);
+            Assert.IsTrue(CssAngleValue.TryParse("12Turn", out var angle));
+            Assert.AreEqual("12turn", angle.CssText);
+            Assert.IsTrue(CssResolutionValue.TryParse("2X", out var resolution));
+            Assert.AreEqual(CssResolutionValue.Unit.X, resolution.Type);
         }
     }
 }

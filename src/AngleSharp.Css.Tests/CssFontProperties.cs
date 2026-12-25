@@ -2,6 +2,7 @@ namespace AngleSharp.Css.Tests
 {
     using AngleSharp.Css.Dom;
     using NUnit.Framework;
+    using System;
     using static CssConstructionFunctions;
 
     [TestFixture]
@@ -144,6 +145,57 @@ namespace AngleSharp.Css.Tests
         {
             var property = ParseDeclaration("font-synthesis: weight style small-caps");
             Assert.That(property.HasValue, Is.True);
+        }
+
+        [TestCase("none", "none", "none", "none", "none")]
+        [TestCase("weight", "weight", "auto", "none", "none")]
+        [TestCase("style", "style", "none", "auto", "none")]
+        [TestCase("small-caps", "small-caps", "none", "none", "auto")]
+        [TestCase("weight style", "weight style", "auto", "auto", "none")]
+        [TestCase("style weight", "weight style", "auto", "auto", "none")]
+        [TestCase("small-caps weight", "weight small-caps", "auto", "none", "auto")]
+        [TestCase("weight style small-caps", "weight style small-caps", "auto", "auto", "auto")]
+        [TestCase("inherit", "inherit", "inherit", "inherit", "inherit")]
+        public void FontSynthesisSetsItsLonghands(String value, String expected, String weight, String style, String smallCaps)
+        {
+            var declarations = ParseDeclarations("font-synthesis: " + value);
+            Assert.That(declarations.GetPropertyValue("font-synthesis-weight"), Is.EqualTo(weight));
+            Assert.That(declarations.GetPropertyValue("font-synthesis-style"), Is.EqualTo(style));
+            Assert.That(declarations.GetPropertyValue("font-synthesis-small-caps"), Is.EqualTo(smallCaps));
+            Assert.That(declarations.GetPropertyValue("font-synthesis"), Is.EqualTo(expected));
+            Assert.That(declarations.CssText, Is.EqualTo("font-synthesis: " + expected));
+            Assert.That(ParseDeclarations(declarations.CssText).CssText, Is.EqualTo(declarations.CssText));
+        }
+
+        [TestCase("weight weight")]
+        [TestCase("none weight")]
+        [TestCase("weight none")]
+        [TestCase("/**/")]
+        public void FontSynthesisInvalid(String value)
+        {
+            Assert.That(ParseDeclarations("font-synthesis: " + value).CssText, Is.EqualTo(""));
+        }
+
+        [Test]
+        public void FontSynthesisIsCombinedFromItsLonghands()
+        {
+            var declarations = ParseDeclarations("font-synthesis-weight: none; font-synthesis-style: auto; font-synthesis-small-caps: auto");
+            Assert.That(declarations.CssText, Is.EqualTo("font-synthesis: style small-caps"));
+        }
+
+        [Test]
+        public void FontSynthesisLonghandsNotExpressibleAsShorthandAreKept()
+        {
+            var source = "font-synthesis-weight: inherit; font-synthesis-style: auto; font-synthesis-small-caps: none";
+            var declarations = ParseDeclarations(source);
+            Assert.That(declarations.GetPropertyValue("font-synthesis"), Is.EqualTo(""));
+            Assert.That(declarations.CssText, Is.EqualTo(source));
+        }
+
+        [Test]
+        public void FontSynthesisWithVariableIsKept()
+        {
+            Assert.That(ParseDeclarations("font-synthesis: var(--x)").CssText, Is.EqualTo("font-synthesis: var(--x)"));
         }
 
         [Test]

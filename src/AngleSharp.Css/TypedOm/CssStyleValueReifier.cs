@@ -211,35 +211,52 @@ namespace AngleSharp.Css.TypedOm
             }
         }
 
-        // a + b - c is a single sum, but a bracket, e.g., a + (b + c), stays a nested sum
+        // a + b - c is a single sum, but a bracket, e.g., a + (b + c), stays a nested sum. The
+        // chain nests in the left operands, once per operator, i.e., it must not be recursed into.
         private static Boolean CollectSum(ICssValue value, List<CssNumericValue> items)
         {
-            if (value is CssCalcAddExpression add)
+            var chain = new Stack<CssCalcBinaryExpression>();
+
+            while (value is CssCalcAddExpression or CssCalcSubExpression)
             {
-                return CollectSum(add.Left, items) && Add(items, ReifyExpression(add.Right));
-            }
-            else if (value is CssCalcSubExpression sub)
-            {
-                var right = ReifyExpression(sub.Right);
-                return CollectSum(sub.Left, items) && Add(items, right is null ? null : new CssMathNegate(right));
+                var expression = (CssCalcBinaryExpression)value;
+                chain.Push(expression);
+                value = expression.Left;
             }
 
-            return Add(items, ReifyExpression(value));
+            var valid = Add(items, ReifyExpression(value));
+
+            while (valid && chain.Count > 0)
+            {
+                var expression = chain.Pop();
+                var right = ReifyExpression(expression.Right);
+                valid = Add(items, right is not null && expression is CssCalcSubExpression ? new CssMathNegate(right) : right);
+            }
+
+            return valid;
         }
 
         private static Boolean CollectProduct(ICssValue value, List<CssNumericValue> items)
         {
-            if (value is CssCalcMulExpression mul)
+            var chain = new Stack<CssCalcBinaryExpression>();
+
+            while (value is CssCalcMulExpression or CssCalcDivExpression)
             {
-                return CollectProduct(mul.Left, items) && Add(items, ReifyExpression(mul.Right));
-            }
-            else if (value is CssCalcDivExpression div)
-            {
-                var right = ReifyExpression(div.Right);
-                return CollectProduct(div.Left, items) && Add(items, right is null ? null : new CssMathInvert(right));
+                var expression = (CssCalcBinaryExpression)value;
+                chain.Push(expression);
+                value = expression.Left;
             }
 
-            return Add(items, ReifyExpression(value));
+            var valid = Add(items, ReifyExpression(value));
+
+            while (valid && chain.Count > 0)
+            {
+                var expression = chain.Pop();
+                var right = ReifyExpression(expression.Right);
+                valid = Add(items, right is not null && expression is CssCalcDivExpression ? new CssMathInvert(right) : right);
+            }
+
+            return valid;
         }
 
         private static Boolean Add(List<CssNumericValue> items, CssNumericValue? item)

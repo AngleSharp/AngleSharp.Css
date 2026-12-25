@@ -106,5 +106,34 @@ namespace AngleSharp.Css
 
             return value;
         }
+
+        /// <summary>
+        /// Converts only the ASCII letters to lowercase, as required for matching units. In contrast to
+        /// ToLowerFast other characters are kept, e.g., the Kelvin sign does not become a k.
+        /// Returns the original string if there is nothing to convert.
+        /// https://www.w3.org/TR/css-values-4/#css-ascii-case-insensitive
+        /// </summary>
+        internal static String ToAsciiLower(this String value)
+        {
+            for (var i = 0; i < value.Length; i++)
+            {
+                if (value[i] is >= 'A' and <= 'Z')
+                {
+                    var chars = value.ToCharArray();
+
+                    for (; i < chars.Length; i++)
+                    {
+                        if (chars[i] is >= 'A' and <= 'Z')
+                        {
+                            chars[i] = (Char)(chars[i] | 0x20);
+                        }
+                    }
+
+                    return new String(chars);
+                }
+            }
+
+            return value;
+        }
     }
 }

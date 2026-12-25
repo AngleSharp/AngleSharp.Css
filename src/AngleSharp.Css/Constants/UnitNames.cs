@@ -163,6 +163,36 @@ namespace AngleSharp.Css
         public static readonly String Dvmax = "dvmax";
 
         /// <summary>
+        /// The cqw unit (relative to the width of the query container).
+        /// </summary>
+        public static readonly String Cqw = "cqw";
+
+        /// <summary>
+        /// The cqh unit (relative to the height of the query container).
+        /// </summary>
+        public static readonly String Cqh = "cqh";
+
+        /// <summary>
+        /// The cqi unit (relative to the inline size of the query container).
+        /// </summary>
+        public static readonly String Cqi = "cqi";
+
+        /// <summary>
+        /// The cqb unit (relative to the block size of the query container).
+        /// </summary>
+        public static readonly String Cqb = "cqb";
+
+        /// <summary>
+        /// The cqmin unit (relative to the smaller one of cqi and cqb).
+        /// </summary>
+        public static readonly String Cqmin = "cqmin";
+
+        /// <summary>
+        /// The cqmax unit (relative to the larger one of cqi and cqb).
+        /// </summary>
+        public static readonly String Cqmax = "cqmax";
+
+        /// <summary>
         /// Dots per inch.
         /// </summary>
         public static readonly String Dpi = "dpi";
@@ -206,5 +236,90 @@ namespace AngleSharp.Css
         /// Percent.
         /// </summary>
         public static readonly String Percent = "%";
+
+        /// <summary>
+        /// Quarter-millimeters.
+        /// </summary>
+        public static readonly String Q = "q";
+
+        /// <summary>
+        /// Cap height of the font.
+        /// </summary>
+        public static readonly String Cap = "cap";
+
+        /// <summary>
+        /// Advance of a full-width (CJK) glyph.
+        /// </summary>
+        public static readonly String Ic = "ic";
+
+        /// <summary>
+        /// Line height of the element.
+        /// </summary>
+        public static readonly String Lh = "lh";
+
+        /// <summary>
+        /// The ex unit of the root element.
+        /// </summary>
+        public static readonly String Rex = "rex";
+
+        /// <summary>
+        /// The cap unit of the root element.
+        /// </summary>
+        public static readonly String Rcap = "rcap";
+
+        /// <summary>
+        /// The ch unit of the root element.
+        /// </summary>
+        public static readonly String Rch = "rch";
+
+        /// <summary>
+        /// The ic unit of the root element.
+        /// </summary>
+        public static readonly String Ric = "ric";
+
+        /// <summary>
+        /// Line height of the root element.
+        /// </summary>
+        public static readonly String Rlh = "rlh";
+
+        /// <summary>
+        /// Size of the viewport in the inline axis of the root element.
+        /// </summary>
+        public static readonly String Vi = "vi";
+
+        /// <summary>
+        /// Size of the viewport in the block axis of the root element.
+        /// </summary>
+        public static readonly String Vb = "vb";
+
+        /// <summary>
+        /// Size of the small viewport in the inline axis of the root element.
+        /// </summary>
+        public static readonly String Svi = "svi";
+
+        /// <summary>
+        /// Size of the small viewport in the block axis of the root element.
+        /// </summary>
+        public static readonly String Svb = "svb";
+
+        /// <summary>
+        /// Size of the large viewport in the inline axis of the root element.
+        /// </summary>
+        public static readonly String Lvi = "lvi";
+
+        /// <summary>
+        /// Size of the large viewport in the block axis of the root element.
+        /// </summary>
+        public static readonly String Lvb = "lvb";
+
+        /// <summary>
+        /// Size of the dynamic viewport in the inline axis of the root element.
+        /// </summary>
+        public static readonly String Dvi = "dvi";
+
+        /// <summary>
+        /// Size of the dynamic viewport in the block axis of the root element.
+        /// </summary>
+        public static readonly String Dvb = "dvb";
     }
 }

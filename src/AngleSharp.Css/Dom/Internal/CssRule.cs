@@ -65,13 +65,24 @@ namespace AngleSharp.Css.Dom
 
         public ICssStyleSheet Owner
         {
-            get => _owner;
+            get
+            {
+                // a rule nested in another one moves with it, e.g., to the sheet of replaceSync
+                var rule = this;
+
+                while (rule._parent is CssRule parent)
+                {
+                    rule = parent;
+                }
+
+                return rule._owner;
+            }
             set => _owner = value;
         }
 
         public CssRuleType Type => _type;
 
-        public ICssParser Parser => _owner.Context.GetService<ICssParser>();
+        public ICssParser Parser => Owner.Context.GetService<ICssParser>();
 
         #endregion
 
@@ -93,13 +104,49 @@ namespace AngleSharp.Css.Dom
 
         #endregion
 
+        #region Nesting
+
+        /// <summary>
+        /// Gets the closest style rule this rule is nested in, which its selector is relative to.
+        /// Group rules in between do not matter, except for @scope, whose rules are relative to
+        /// the scope.
+        /// </summary>
+        internal CssStyleRule GetNestingParent()
+        {
+            var parent = Parent;
+
+            while (parent is CssGroupingRule and not CssScopeRule)
+            {
+                parent = parent.Parent;
+            }
+
+            return parent as CssStyleRule;
+        }
+
+        /// <summary>
+        /// Gets the closest @scope rule this rule is in.
+        /// </summary>
+        internal CssScopeRule GetScopeRule()
+        {
+            var parent = Parent;
+
+            while (parent is not null and not CssScopeRule)
+            {
+                parent = parent.Parent;
+            }
+
+            return parent as CssScopeRule;
+        }
+
+        #endregion
+
         #region Helpers
 
         protected abstract void ReplaceWith(ICssRule rule);
 
         protected ISelector ParseSelector(String selectorText)
         {
-            var parser = _owner.Context.GetService<ICssSelectorParser>();
+            var parser = Owner.Context.GetService<ICssSelectorParser>();
             return parser.ParseSelector(selectorText);
         }
 

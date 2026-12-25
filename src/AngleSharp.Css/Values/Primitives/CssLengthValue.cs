@@ -61,6 +61,11 @@ namespace AngleSharp.Css.Values
 
         #region Fields
 
+        /// <summary>
+        /// The line height normal as a multiple of the font size, as the font is not known.
+        /// </summary>
+        internal const Double NormalLineHeight = 1.2;
+
         private readonly Double _value;
         private readonly Unit _unit;
         private readonly Boolean _computed;
@@ -132,13 +137,18 @@ namespace AngleSharp.Css.Values
         /// Gets if the length is given in absolute units.
         /// Such a length may be converted to pixels.
         /// </summary>
-        public Boolean IsAbsolute => _unit == Unit.In || _unit == Unit.Mm || _unit == Unit.Pc || _unit == Unit.Px || _unit == Unit.Pt || _unit == Unit.Cm;
+        public Boolean IsAbsolute => _unit == Unit.In || _unit == Unit.Mm || _unit == Unit.Pc || _unit == Unit.Px || _unit == Unit.Pt || _unit == Unit.Cm || _unit == Unit.Q;
 
         /// <summary>
         /// Gets if the length is given in relative units.
         /// Such a length cannot be converted to pixels.
         /// </summary>
         public Boolean IsRelative => !IsAbsolute;
+
+        /// <summary>
+        /// Gets if the length is relative to a query container.
+        /// </summary>
+        public Boolean IsContainerRelative => _unit >= Unit.Cqw && _unit <= Unit.Cqmax;
 
         /// <summary>
         /// Gets the type of the length.
@@ -186,6 +196,29 @@ namespace AngleSharp.Css.Values
                     Unit.Dvh => UnitNames.Dvh,
                     Unit.Dvmin => UnitNames.Dvmin,
                     Unit.Dvmax => UnitNames.Dvmax,
+                    Unit.Cqw => UnitNames.Cqw,
+                    Unit.Cqh => UnitNames.Cqh,
+                    Unit.Cqi => UnitNames.Cqi,
+                    Unit.Cqb => UnitNames.Cqb,
+                    Unit.Cqmin => UnitNames.Cqmin,
+                    Unit.Cqmax => UnitNames.Cqmax,
+                    Unit.Q => UnitNames.Q,
+                    Unit.Cap => UnitNames.Cap,
+                    Unit.Ic => UnitNames.Ic,
+                    Unit.Lh => UnitNames.Lh,
+                    Unit.Rex => UnitNames.Rex,
+                    Unit.Rcap => UnitNames.Rcap,
+                    Unit.Rch => UnitNames.Rch,
+                    Unit.Ric => UnitNames.Ric,
+                    Unit.Rlh => UnitNames.Rlh,
+                    Unit.Vi => UnitNames.Vi,
+                    Unit.Vb => UnitNames.Vb,
+                    Unit.Svi => UnitNames.Svi,
+                    Unit.Svb => UnitNames.Svb,
+                    Unit.Lvi => UnitNames.Lvi,
+                    Unit.Lvb => UnitNames.Lvb,
+                    Unit.Dvi => UnitNames.Dvi,
+                    Unit.Dvb => UnitNames.Dvb,
                     _ => String.Empty,
                 };
             }
@@ -276,14 +309,25 @@ namespace AngleSharp.Css.Values
                         return new CssLengthValue(_value * 0.01 * relative.PercentageBasis.Value, Unit.Px, true);
                     case Unit.Percent when relative.KeepsPercentages:
                         return this;
-                    case Unit.Em when relative.EmBase.HasValue:
-                        return new CssLengthValue(_value * relative.EmBase.Value, Unit.Px, true);
-                    case Unit.Ex or Unit.Ch when relative.EmBase.HasValue:
-                        // Without font metrics, 1ex and 1ch are taken as 0.5em.
-                        return new CssLengthValue(_value * 0.5 * relative.EmBase.Value, Unit.Px, true);
-                    case Unit.Rem when relative.RootFontSize.HasValue:
-                        return new CssLengthValue(_value * relative.RootFontSize.Value, Unit.Px, true);
+                    case Unit.Em or Unit.Ex or Unit.Ch or Unit.Cap or Unit.Ic when relative.EmBase is { } fontSize:
+                        return new CssLengthValue(_value * GetFontFactor(_unit) * fontSize, Unit.Px, true);
+                    case Unit.Rem or Unit.Rex or Unit.Rch or Unit.Rcap or Unit.Ric when relative.RootFontSize is { } rootFontSize:
+                        return new CssLengthValue(_value * GetFontFactor(_unit) * rootFontSize, Unit.Px, true);
+                    case Unit.Lh when relative.LineHeight is { } lineHeight:
+                        return new CssLengthValue(_value * lineHeight, Unit.Px, true);
+                    case Unit.Rlh when relative.RootLineHeight is { } rootLineHeight:
+                        return new CssLengthValue(_value * rootLineHeight, Unit.Px, true);
+                    case Unit.Vi or Unit.Svi or Unit.Lvi or Unit.Dvi when relative.IsRootVertical:
+                        return new CssLengthValue(new CssLengthValue(_value, Unit.Vh).ToPixel(context.Device), Unit.Px, true);
+                    case Unit.Vb or Unit.Svb or Unit.Lvb or Unit.Dvb when relative.IsRootVertical:
+                        return new CssLengthValue(new CssLengthValue(_value, Unit.Vw).ToPixel(context.Device), Unit.Px, true);
                 }
+            }
+
+            if (IsContainerRelative && context is IContainerComputeContext container &&
+                container.GetContainerSize(_unit) is { } size)
+            {
+                return new CssLengthValue(_value * 0.01 * size, Unit.Px, true);
             }
 
             if (_unit != CssLengthValue.Unit.Px)
@@ -328,7 +372,7 @@ namespace AngleSharp.Css.Values
         /// <returns>A valid CSS unit or None.</returns>
         public static Unit GetUnit(String s)
         {
-            return s switch
+            return s?.ToAsciiLower() switch
             {
                 "ch" => Unit.Ch,
                 "cm" => Unit.Cm,
@@ -356,6 +400,29 @@ namespace AngleSharp.Css.Values
                 "dvh" => Unit.Dvh,
                 "dvmin" => Unit.Dvmin,
                 "dvmax" => Unit.Dvmax,
+                "cqw" => Unit.Cqw,
+                "cqh" => Unit.Cqh,
+                "cqi" => Unit.Cqi,
+                "cqb" => Unit.Cqb,
+                "cqmin" => Unit.Cqmin,
+                "cqmax" => Unit.Cqmax,
+                "q" => Unit.Q,
+                "cap" => Unit.Cap,
+                "ic" => Unit.Ic,
+                "lh" => Unit.Lh,
+                "rex" => Unit.Rex,
+                "rcap" => Unit.Rcap,
+                "rch" => Unit.Rch,
+                "ric" => Unit.Ric,
+                "rlh" => Unit.Rlh,
+                "vi" => Unit.Vi,
+                "vb" => Unit.Vb,
+                "svi" => Unit.Svi,
+                "svb" => Unit.Svb,
+                "lvi" => Unit.Lvi,
+                "lvb" => Unit.Lvb,
+                "dvi" => Unit.Dvi,
+                "dvb" => Unit.Dvb,
                 "%" => Unit.Percent,
                 _ => Unit.None,
             };
@@ -390,24 +457,18 @@ namespace AngleSharp.Css.Values
                     return _value * 96.0 / 72.0;
                 case Unit.Cm: // 1 cm = 50/127 in
                     return _value * 50.0 * 96.0 / 127.0;
+                case Unit.Q: // 1 q = 1/40 cm
+                    return _value * 5.0 * 96.0 / (4.0 * 127.0);
                 case Unit.Px: // 1 px = 1/96 in
                     return _value;
                 case Unit.Percent:
                     CheckForValidRenderDimensions(renderDimensions, mode);
                     return _value * 0.01 * (mode == RenderMode.Horizontal ? renderDimensions.RenderWidth : renderDimensions.RenderHeight);
-                case Unit.Em:
-                    CheckForValidRenderDimensionsForFont(renderDimensions);
-                    return _value * renderDimensions.FontSize;
-                case Unit.Ex:
-                case Unit.Ch:
-                    // without font metrics 1ex and 1ch are taken as 0.5em
-                    CheckForValidRenderDimensionsForFont(renderDimensions);
-                    return _value * 0.5 * renderDimensions.FontSize;
-                case Unit.Rem:
+                case var unit when GetFontFactor(unit) > 0.0:
                     // here we dont actually know the root font size but currently the only IRenderDimensions used is
                     // the IRenderDevice meaning its always the root font size
                     CheckForValidRenderDimensionsForFont(renderDimensions);
-                    return _value * renderDimensions.FontSize;
+                    return _value * GetFontFactor(unit) * renderDimensions.FontSize;
                 case Unit.Vh:
                     CheckForValidRenderDimensions(renderDimensions, RenderMode.Vertical);
                     return _value * 0.01 * renderDimensions.RenderHeight;
@@ -451,19 +512,18 @@ namespace AngleSharp.Css.Values
                     return value * 72.0 / 96.0;
                 case Unit.Cm: // 1 cm = 50/127 in
                     return value * 127.0 / (50.0 * 96.0);
+                case Unit.Q: // 1 q = 1/40 cm
+                    return value * 4.0 * 127.0 / (5.0 * 96.0);
                 case Unit.Px: // 1 px = 1/96 in
                     return value;
                 case Unit.Percent:
                     CheckForValidRenderDimensions(renderDimensions, mode);
                     return value / (mode == RenderMode.Horizontal ? renderDimensions.RenderWidth : renderDimensions.RenderHeight) * 100;
-                case Unit.Em:
-                    CheckForValidRenderDimensionsForFont(renderDimensions);
-                    return value / renderDimensions.FontSize;
-                case Unit.Rem:
+                case var target when GetFontFactor(target) > 0.0:
                     // here we dont actually know the root font size but currently the only IRenderDimensions used is
                     // the IRenderDevice meaning its always the root font size
                     CheckForValidRenderDimensionsForFont(renderDimensions);
-                    return value / renderDimensions.FontSize;
+                    return value / (GetFontFactor(target) * renderDimensions.FontSize);
                 case Unit.Vh:
                     CheckForValidRenderDimensions(renderDimensions, RenderMode.Vertical);
                     return value / (0.01 * renderDimensions.RenderHeight);
@@ -485,15 +545,30 @@ namespace AngleSharp.Css.Values
 
         /// <summary>
         /// Maps the small, large, and dynamic viewport units to the plain viewport units. A
-        /// render device only knows a single viewport, i.e., they are all the same.
+        /// render device only knows a single viewport, i.e., they are all the same. Without a
+        /// query container its units refer to the (small) viewport, too. The inline axis is taken
+        /// as the horizontal one, unless the writing mode is known (see Compute).
         /// </summary>
         private static Unit GetViewportUnit(Unit unit) => unit switch
         {
-            Unit.Svw or Unit.Lvw or Unit.Dvw => Unit.Vw,
-            Unit.Svh or Unit.Lvh or Unit.Dvh => Unit.Vh,
-            Unit.Svmin or Unit.Lvmin or Unit.Dvmin => Unit.Vmin,
-            Unit.Svmax or Unit.Lvmax or Unit.Dvmax => Unit.Vmax,
+            Unit.Svw or Unit.Lvw or Unit.Dvw or Unit.Cqw or Unit.Cqi or Unit.Vi or Unit.Svi or Unit.Lvi or Unit.Dvi => Unit.Vw,
+            Unit.Svh or Unit.Lvh or Unit.Dvh or Unit.Cqh or Unit.Cqb or Unit.Vb or Unit.Svb or Unit.Lvb or Unit.Dvb => Unit.Vh,
+            Unit.Svmin or Unit.Lvmin or Unit.Dvmin or Unit.Cqmin => Unit.Vmin,
+            Unit.Svmax or Unit.Lvmax or Unit.Dvmax or Unit.Cqmax => Unit.Vmax,
             _ => unit,
+        };
+
+        /// <summary>
+        /// Gets the size of a font-relative unit as a multiple of the font size, or zero for any
+        /// other unit. The metrics of the font are not known, i.e., only em and rem are exact.
+        /// </summary>
+        private static Double GetFontFactor(Unit unit) => unit switch
+        {
+            Unit.Em or Unit.Rem or Unit.Ic or Unit.Ric => 1.0,
+            Unit.Ex or Unit.Rex or Unit.Ch or Unit.Rch => 0.5,
+            Unit.Cap or Unit.Rcap => 0.7,
+            Unit.Lh or Unit.Rlh => NormalLineHeight,
+            _ => 0.0,
         };
 
         private void CheckForValidRenderDimensions(IRenderDimensions renderDimensions, RenderMode mode)
@@ -653,7 +728,117 @@ namespace AngleSharp.Css.Values
             /// The value is relative to the dynamic maximum viewport dimension.
             /// 1dvmax = 1/100 of the dynamic maximum viewport dimension.
             /// </summary>
-            Dvmax
+            Dvmax,
+            /// <summary>
+            /// The value is relative to the width of the query container.
+            /// 1cqw = 1/100 of the width of the query container.
+            /// </summary>
+            Cqw,
+            /// <summary>
+            /// The value is relative to the height of the query container.
+            /// 1cqh = 1/100 of the height of the query container.
+            /// </summary>
+            Cqh,
+            /// <summary>
+            /// The value is relative to the inline size of the query container.
+            /// 1cqi = 1/100 of the inline size of the query container.
+            /// </summary>
+            Cqi,
+            /// <summary>
+            /// The value is relative to the block size of the query container.
+            /// 1cqb = 1/100 of the block size of the query container.
+            /// </summary>
+            Cqb,
+            /// <summary>
+            /// The value is relative to the smaller one of cqi and cqb.
+            /// 1cqmin = 1/100 of it.
+            /// </summary>
+            Cqmin,
+            /// <summary>
+            /// The value is relative to the larger one of cqi and cqb.
+            /// 1cqmax = 1/100 of it.
+            /// </summary>
+            Cqmax,
+            /// <summary>
+            /// The value is a length (quarter-millimeters).
+            /// 1q = 1/40 of 1cm.
+            /// </summary>
+            Q,
+            /// <summary>
+            /// The value is relative to the cap height of the font.
+            /// Without font metrics 1cap is taken as 0.7em.
+            /// </summary>
+            Cap,
+            /// <summary>
+            /// The value is relative to the advance of a full-width (CJK) glyph.
+            /// Without font metrics 1ic is taken as 1em.
+            /// </summary>
+            Ic,
+            /// <summary>
+            /// The value is relative to the line height of the element.
+            /// The line height normal is taken as 1.2em.
+            /// </summary>
+            Lh,
+            /// <summary>
+            /// The value is relative to the x-height of the font of the root element.
+            /// </summary>
+            Rex,
+            /// <summary>
+            /// The value is relative to the cap height of the font of the root element.
+            /// </summary>
+            Rcap,
+            /// <summary>
+            /// The value is relative to the width of the 0-character in the font of the root element.
+            /// </summary>
+            Rch,
+            /// <summary>
+            /// The value is relative to the advance of a full-width glyph in the font of the root element.
+            /// </summary>
+            Ric,
+            /// <summary>
+            /// The value is relative to the line height of the root element.
+            /// </summary>
+            Rlh,
+            /// <summary>
+            /// The value is relative to the size of the viewport in the inline axis
+            /// of the root element. 1vi = 1/100 of it.
+            /// </summary>
+            Vi,
+            /// <summary>
+            /// The value is relative to the size of the viewport in the block axis
+            /// of the root element. 1vb = 1/100 of it.
+            /// </summary>
+            Vb,
+            /// <summary>
+            /// The value is relative to the size of the small viewport in the inline axis
+            /// of the root element. 1svi = 1/100 of it.
+            /// </summary>
+            Svi,
+            /// <summary>
+            /// The value is relative to the size of the small viewport in the block axis
+            /// of the root element. 1svb = 1/100 of it.
+            /// </summary>
+            Svb,
+            /// <summary>
+            /// The value is relative to the size of the large viewport in the inline axis
+            /// of the root element. 1lvi = 1/100 of it.
+            /// </summary>
+            Lvi,
+            /// <summary>
+            /// The value is relative to the size of the large viewport in the block axis
+            /// of the root element. 1lvb = 1/100 of it.
+            /// </summary>
+            Lvb,
+            /// <summary>
+            /// The value is relative to the size of the dynamic viewport in the inline axis
+            /// of the root element. 1dvi = 1/100 of it.
+            /// </summary>
+            Dvi,
+            /// <summary>
+            /// The value is relative to the size of the dynamic viewport in the block axis
+            /// of the root element. 1dvb = 1/100 of it.
+            /// </summary>
+            Dvb
         }
 
         #endregion

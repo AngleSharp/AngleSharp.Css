@@ -116,6 +116,7 @@ namespace AngleSharp.Css.TypedOm
         private static CssUnparsedValue FromText(String text, Int32 depth)
         {
             var segments = new List<Object>();
+            var closings = default(Dictionary<Int32, Int32>);
             var start = 0;
             var i = 0;
 
@@ -136,7 +137,7 @@ namespace AngleSharp.Css.TypedOm
                     var end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
                     i = end < 0 ? text.Length : end + 2;
                 }
-                else if (IsVarFunction(text, i) && TryParseReference(text, i, depth, out var reference, out var next))
+                else if (IsVarFunction(text, i) && TryParseReference(text, i, depth, closings ??= FindClosings(text), out var reference, out var next))
                 {
                     if (i > start)
                     {
@@ -181,17 +182,18 @@ namespace AngleSharp.Css.TypedOm
             return true;
         }
 
-        private static Boolean TryParseReference(String text, Int32 index, Int32 depth, out CssVariableReferenceValue? reference, out Int32 next)
+        private static Boolean TryParseReference(String text, Int32 index, Int32 depth, Dictionary<Int32, Int32> closings, out CssVariableReferenceValue? reference, out Int32 next)
         {
             var open = index + 4;
-            var close = FindClosingParenthesis(text, open);
             reference = null;
-            next = close + 1;
+            next = index;
 
-            if (close < 0)
+            if (!closings.TryGetValue(open - 1, out var close) || !StartsWithCustomName(text, open))
             {
                 return false;
             }
+
+            next = close + 1;
 
             var comma = FindTopLevelComma(text, open, close);
             var name = text.Substring(open, (comma < 0 ? close : comma) - open).Trim();
@@ -215,10 +217,25 @@ namespace AngleSharp.Css.TypedOm
             return true;
         }
 
-        private static Int32 FindClosingParenthesis(String text, Int32 start)
+        private static Boolean StartsWithCustomName(String text, Int32 index)
         {
-            var level = 0;
-            var i = start;
+            while (index < text.Length && Char.IsWhiteSpace(text[index]))
+            {
+                index++;
+            }
+
+            return index + 1 < text.Length && text[index] == Symbols.Minus && text[index + 1] == Symbols.Minus;
+        }
+
+        /// <summary>
+        /// Finds the closing parenthesis of each opening one at once, instead of searching the
+        /// rest of the text again for each reference. Unclosed ones are left out.
+        /// </summary>
+        private static Dictionary<Int32, Int32> FindClosings(String text)
+        {
+            var closings = new Dictionary<Int32, Int32>();
+            var open = new Stack<Int32>();
+            var i = 0;
 
             while (i < text.Length)
             {
@@ -234,24 +251,25 @@ namespace AngleSharp.Css.TypedOm
                     i += 2;
                     continue;
                 }
+                else if (c == Symbols.Solidus && i + 1 < text.Length && text[i + 1] == Symbols.Asterisk)
+                {
+                    var end = text.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                    i = end < 0 ? text.Length : end + 2;
+                    continue;
+                }
                 else if (c == Symbols.RoundBracketOpen)
                 {
-                    level++;
+                    open.Push(i);
                 }
-                else if (c == Symbols.RoundBracketClose)
+                else if (c == Symbols.RoundBracketClose && open.Count > 0)
                 {
-                    if (level == 0)
-                    {
-                        return i;
-                    }
-
-                    level--;
+                    closings[open.Pop()] = i;
                 }
 
                 i++;
             }
 
-            return -1;
+            return closings;
         }
 
         private static Int32 FindTopLevelComma(String text, Int32 start, Int32 end)

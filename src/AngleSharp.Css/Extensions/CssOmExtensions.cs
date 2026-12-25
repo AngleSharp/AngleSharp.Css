@@ -102,6 +102,8 @@ namespace AngleSharp.Css.Dom
             if (context is IFontComputeContext fonts)
             {
                 computedStyle.RootFontSize = fonts.RootFontSize;
+                computedStyle.RootLineHeight = fonts.RootLineHeight;
+                computedStyle.IsRootVertical = fonts.IsRootVertical;
             }
 
             if (localList is not null)

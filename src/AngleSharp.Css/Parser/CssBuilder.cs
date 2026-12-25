@@ -8,6 +8,7 @@ namespace AngleSharp.Css.Parser
     using AngleSharp.Text;
     using System;
     using System.Collections.Generic;
+    using System.Text;
     using System.Text.RegularExpressions;
 
     /// <summary>
@@ -52,6 +53,10 @@ namespace AngleSharp.Css.Parser
         // overflowing the stack. Counted: grouping rules and style rules (nested style rules).
         private readonly Int32 _maxDepth;
         private Int32 _depth;
+
+        // the block of a @scope rule (and of the group rules in it) may also hold declarations
+        private Boolean _inScope;
+        private CssGroupingRule _scopeParent;
 
         #endregion
 
@@ -429,7 +434,7 @@ namespace AngleSharp.Css.Parser
                 return null;
             }
 
-            FillRules(rule);
+            FillScope(rule);
             return rule;
         }
 
@@ -539,11 +544,19 @@ namespace AngleSharp.Css.Parser
             // a ';' does not end the prelude of a rule outside of declarations (CSS Syntax 3,
             // consume a qualified rule), it is part of its (then invalid) selector, e.g. of the
             // rule after "a { color: red; };", which must not apply
-            while (current.Type == CssTokenType.Semicolon)
+            if (current.Type == CssTokenType.Semicolon)
             {
-                var next = NextToken();
-                selectorText = String.Concat(selectorText, ";", GetArgument(ref next));
-                current = next;
+                var prelude = StringBuilderPool.Obtain().Append(selectorText);
+
+                while (current.Type == CssTokenType.Semicolon)
+                {
+                    var next = NextToken();
+                    var part = GetArgument(ref next);
+                    prelude.Append(Symbols.Semicolon).Append(part);
+                    current = next;
+                }
+
+                selectorText = prelude.ToPool();
             }
 
             rule.SelectorText = selectorText;
@@ -561,27 +574,33 @@ namespace AngleSharp.Css.Parser
 
             // the declarations may hold nested style rules
             _depth++;
-            FillDeclarations(rule.Owner, rule.Style, NextToken());
+            FillNestingBlock(rule.Owner, rule, rule, NextToken());
             _depth--;
             return rule;
         }
 
         /// <summary>
-        /// Creates a style rule nested in the declarations of another one. Its prelude ends at a
-        /// semicolon or at the end of the enclosing block (CSS Syntax 3, consume a qualified rule
-        /// with nested set): the rule is then dropped, and the declarations continue after it,
-        /// e.g. after the IE hack <c>*zoom: 1;</c> - before, the rest of the style sheet was lost.
+        /// Creates a style rule nested in the declarations of another one, or in a @scope rule.
+        /// Its prelude ends at a semicolon or at the end of the enclosing block (CSS Syntax 3,
+        /// consume a qualified rule with nested set): the rule is then dropped, and the
+        /// declarations continue after it, e.g. after the IE hack <c>*zoom: 1;</c> - before, the
+        /// rest of the style sheet was lost.
         /// </summary>
-        private CssStyleRule CreateNestedStyle(CssStyleRule rule, ref CssToken current)
+        private Boolean CreateNestedStyle(ICssRule parent, ICssStyleSheet owner, ref CssToken current, CssParseError error)
         {
-            CollectTrivia(rule.Owner, ref current);
             var position = current.Position;
             var selectorText = GetArgument(ref current);
 
             if (current.Type != CssTokenType.CurlyBracketOpen)
             {
-                RaiseErrorOccurred(CssParseError.InvalidToken, position);
-                return null;
+                RaiseErrorOccurred(error, position);
+
+                if (current.Type == CssTokenType.Semicolon)
+                {
+                    current = NextToken();
+                }
+
+                return false;
             }
 
             if (_depth > _maxDepth)
@@ -590,9 +609,12 @@ namespace AngleSharp.Css.Parser
                 RaiseErrorOccurred(CssParseError.NestingTooDeep, position);
                 SkipBlock();
                 current = NextToken();
-                return null;
+                return false;
             }
 
+            // the selector is relative to the parent
+            var rule = new CssStyleRule(owner);
+            rule.SetParent(parent);
             rule.SelectorText = selectorText;
 
             if (rule.Selector is null && _options.IsToleratingInvalidSelectors)
@@ -601,53 +623,97 @@ namespace AngleSharp.Css.Parser
             }
 
             _depth++;
-            FillDeclarations(rule.Owner, rule.Style, NextToken());
+            FillNestingBlock(owner, rule, rule, NextToken());
             _depth--;
-            return rule;
-        }
+            current = NextToken();
 
-        /// <summary>
-        /// Creates a conditional group rule (@media, @supports) nested in the declarations of a
-        /// style rule (CSS Nesting 1, 3.2). Its declarations apply to the elements of the style
-        /// rule, as if they were in a nested <c>&amp; { }</c> rule, and its nested style rules
-        /// are relative to the style rule. Other at-rules are left to the declarations.
-        /// </summary>
-        private Boolean TryCreateNestedGroup(CssStyleRule parent, ref CssToken current)
-        {
-            if (!AtRuleMap.TryGetValue(current.Data, out var ruleId) || (ruleId != 1 && ruleId != 8))
+            if (rule.Selector is null)
             {
+                // an invalid rule is dropped; the ones nested in it cannot match either
+                RaiseErrorOccurred(CssParseError.InvalidSelector, position);
                 return false;
             }
 
-            var owner = parent.Owner;
+            AddNested(parent, rule);
+            return true;
+        }
+
+        private static void AddNested(ICssRule parent, ICssRule rule)
+        {
+            if (parent is CssStyleRule style)
+            {
+                style.Add(rule);
+            }
+            else if (parent is CssGroupingRule group)
+            {
+                group.Add(rule);
+            }
+        }
+
+        /// <summary>
+        /// Creates a group rule nested in the declarations of a style rule (CSS Nesting 1, 3.2).
+        /// Its declarations apply to the elements of the style rule, and its nested style rules are
+        /// relative to the style rule. Only in a @scope rule both are relative to the scope. Other
+        /// at-rules are not allowed there: they are dropped, and the declarations continue after them.
+        /// </summary>
+        private Boolean CreateNestedGroup(ICssRule parent, ICssStyleSheet owner, ref CssToken current)
+        {
             var position = current.Position;
+            AtRuleMap.TryGetValue(current.Data, out var ruleId);
+            CssGroupingRule group = ruleId switch
+            {
+                1 => new CssMediaRule(owner),
+                8 => new CssSupportsRule(owner),
+                13 => new CssContainerRule(owner),
+                14 => new CssLayerRule(owner),
+                15 => new CssScopeRule(owner),
+                17 => new CssStartingStyleRule(owner),
+                _ => null,
+            };
+
+            if (group is null)
+            {
+                RaiseErrorOccurred(CssParseError.UnknownAtRule, position);
+                SkipNestedRule(ref current);
+                return false;
+            }
+
             var token = NextToken();
             CollectTrivia(owner, ref token);
-            var condition = GetArgument(ref token);
+            var prelude = GetArgument(ref token);
             var isValid = true;
-            CssGroupingRule group;
 
-            if (ruleId == 1)
+            switch (group)
             {
-                var media = new CssMediaRule(owner);
-                media.Media.SetMediaText(condition, throwOnError: false);
-                group = media;
-            }
-            else
-            {
-                var supports = new CssSupportsRule(owner);
-                isValid = supports.SetConditionText(condition, throwOnError: false);
-                group = supports;
+                case CssMediaRule media:
+                    media.Media.SetMediaText(prelude, throwOnError: false);
+                    break;
+                case CssSupportsRule supports:
+                    isValid = supports.SetConditionText(prelude, throwOnError: false);
+                    break;
+                case CssContainerRule container:
+                    isValid = container.SetConditionText(prelude, throwOnError: false);
+                    break;
+                case CssLayerRule layer:
+                    layer.Name = prelude;
+                    break;
+                case CssScopeRule scope:
+                    scope.ScopeText = prelude;
+                    break;
+                default:
+                    isValid = prelude.Length == 0;
+                    break;
             }
 
             CollectTrivia(owner, ref token);
 
             if (token.Type != CssTokenType.CurlyBracketOpen)
             {
-                // the declarations continue after the semicolon (or end with the block)
+                // the declarations continue after the semicolon (or end with the block); this is
+                // also a @layer statement, which is only allowed outside of style rules
                 RaiseErrorOccurred(CssParseError.InvalidToken, position);
                 current = token.Type == CssTokenType.Semicolon ? NextToken() : token;
-                return true;
+                return false;
             }
 
             if (_depth > _maxDepth)
@@ -655,26 +721,54 @@ namespace AngleSharp.Css.Parser
                 RaiseErrorOccurred(CssParseError.NestingTooDeep, position);
                 SkipBlock();
                 current = NextToken();
-                return true;
+                return false;
             }
 
-            var declarations = new CssStyleRule(owner)
-            {
-                IsNested = true,
-            };
-            declarations.ChangeSelector(new NestedDeclarationsSelector(parent));
-            _depth++;
-            FillDeclarations(owner, declarations.Style, NextToken());
-            _depth--;
-            group.Add(declarations);
+            group.SetParent(parent);
 
-            if (isValid)
+            if (group is CssScopeRule scoped)
             {
-                parent.Add(group);
+                FillScope(scoped);
+            }
+            else
+            {
+                _depth++;
+                FillNestingBlock(owner, group, null, NextToken());
+                _depth--;
             }
 
             current = NextToken();
-            return true;
+
+            if (isValid)
+            {
+                AddNested(parent, group);
+            }
+
+            return isValid;
+        }
+
+        /// <summary>
+        /// Skips a rule in declarations where it is not allowed: it ends with its semicolon or
+        /// block, or before the end of the enclosing block.
+        /// </summary>
+        private void SkipNestedRule(ref CssToken current)
+        {
+            while (current.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose))
+            {
+                var type = current.Type;
+
+                if (type == CssTokenType.CurlyBracketOpen)
+                {
+                    SkipBlock();
+                }
+
+                current = NextToken();
+
+                if (type == CssTokenType.CurlyBracketOpen || type == CssTokenType.Semicolon)
+                {
+                    return;
+                }
+            }
         }
 
         public CssKeyframeRule CreateKeyframeRule(CssKeyframeRule rule, CssToken current)
@@ -787,14 +881,39 @@ namespace AngleSharp.Css.Parser
             return new CssUnknownRule(sheet, current.Data, new TextView(sheet.Source, range));
         }
 
+        private void FillScope(CssScopeRule rule)
+        {
+            var previous = _inScope;
+            _inScope = !_options.IsExcludingNesting;
+            FillRules(rule);
+            _inScope = previous;
+        }
+
         private Boolean FillRules(CssGroupingRule group)
         {
+            var previousScopeParent = _scopeParent;
             var previousRuleTarget = _commentRuleTarget;
             _commentRuleTarget = group.Rules as CssRuleList;
             _depth++;
 
+            if (_inScope)
+            {
+                if (group is not CssScopeRule)
+                {
+                    // its rules need to know that they are in a scope
+                    group.SetParent(_scopeParent);
+                }
+
+                _scopeParent = group;
+            }
+
             var token = NextToken();
             CollectTrivia(group.Owner, ref token);
+
+            if (_inScope)
+            {
+                token = FillNestingBlock(group.Owner, group, null, token);
+            }
 
             while (token.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose))
             {
@@ -809,6 +928,7 @@ namespace AngleSharp.Css.Parser
             }
 
             _depth--;
+            _scopeParent = previousScopeParent;
             _commentRuleTarget = previousRuleTarget;
 
             return token.Type == CssTokenType.CurlyBracketClose;
@@ -867,47 +987,114 @@ namespace AngleSharp.Css.Parser
         }
 
         /// <summary>
-        /// Called before the property name has been detected.
+        /// Fills a block that may hold declarations and nested rules: the one of a style rule, or
+        /// of a group rule nested in one (or in a @scope rule). The declarations after a rule go
+        /// to a rule of their own at this place, such that they come after it in the cascade (CSS
+        /// Nesting 1, 3.4).
         /// </summary>
-        public void CreateDeclarationWith(ICssStyleSheet owner, ICssProperties properties, ref CssToken token)
+        /// <param name="owner">The style sheet.</param>
+        /// <param name="parent">The rule whose block it is.</param>
+        /// <param name="leading">The rule for the declarations before any rule, if it is not one of their own.</param>
+        /// <param name="token">The first token in the block.</param>
+        /// <returns>The token ending the block.</returns>
+        private CssToken FillNestingBlock(ICssStyleSheet owner, ICssRule parent, CssStyleRule leading, CssToken token)
         {
-            CollectTrivia(owner, ref token);
-            var start = token.Position;
+            var target = leading;
+            var isPending = false;
+            // only the at-rules allowed in a style rule are allowed in what is nested in it
+            var isScope = parent is CssGroupingRule group && group.GetNestingParent() is null;
 
-            if (!_options.IsExcludingNesting && token.Type == CssTokenType.AtKeyword && properties is ICssStyleDeclaration groupDecl && groupDecl.Parent is CssStyleRule groupParent && TryCreateNestedGroup(groupParent, ref token))
+            CollectTrivia(owner, ref token);
+
+            while (token.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose))
             {
-                return;
+                Boolean hasRule;
+
+                if (target is null)
+                {
+                    target = new CssStyleRule(owner)
+                    {
+                        IsNested = true,
+                    };
+                    target.SetParent(parent);
+                    target.ChangeSelector(new NestedDeclarationsSelector(target));
+                    isPending = true;
+                }
+
+                if (isScope && token.Type == CssTokenType.AtKeyword)
+                {
+                    var rule = CreateRule(owner, token);
+                    hasRule = rule is not null;
+
+                    if (hasRule)
+                    {
+                        AddNested(parent, rule);
+                    }
+
+                    token = NextToken();
+                }
+                else
+                {
+                    hasRule = CreateDeclarationWith(owner, target.Style, parent, ref token);
+                }
+
+                if (hasRule && !isPending)
+                {
+                    target = null;
+                }
+                else if (!hasRule && isPending && target.Style.Length > 0)
+                {
+                    AddNested(parent, target);
+                    isPending = false;
+                }
+
+                CollectTrivia(owner, ref token);
             }
 
-            if (!_options.IsExcludingNesting && token.IsPotentiallyNested() && properties is ICssStyleDeclaration decl && decl.Parent is CssStyleRule style)
+            return token;
+        }
+
+        /// <summary>
+        /// Called before the property name has been detected.
+        /// </summary>
+        public void CreateDeclarationWith(ICssStyleSheet owner, ICssProperties properties, ref CssToken token) =>
+            CreateDeclarationWith(owner, properties, null, ref token);
+
+        /// <summary>
+        /// Creates a declaration, or a rule nested in the given parent, if any.
+        /// </summary>
+        /// <returns>True if a rule has been added to the parent.</returns>
+        private Boolean CreateDeclarationWith(ICssStyleSheet owner, ICssProperties properties, ICssRule parent, ref CssToken token)
+        {
+            CollectTrivia(owner, ref token);
+            var first = token;
+            var start = token.Position;
+
+            if (_options.IsExcludingNesting)
             {
-                var factory = _context.GetService<DefaultAttributeSelectorFactory>();
-                var rule = new CssStyleRule(style.Owner);
-                var previous = factory.Unregister("&");
-                factory.Register("&", (_, _, _, _) =>
-                {
-                    rule.IsNested = true;
-                    return new ReferencedNestedSelector(style.Selector);
-                });
-                var result = CreateNestedStyle(rule, ref token);
-                factory.Unregister("&");
+                parent = null;
+            }
 
-                if (previous is not null)
-                {
-                    factory.Register("&", previous);
-                }
+            if (parent is not null && token.Type == CssTokenType.AtKeyword)
+            {
+                return CreateNestedGroup(parent, owner, ref token);
+            }
 
-                if (result is not null)
-                {
-                    style.Add(result);
-                    token = NextToken();
-                }
-                else if (token.Type == CssTokenType.Semicolon)
-                {
-                    token = NextToken();
-                }
+            // without a parent, e.g. in @font-face, a rule is not allowed: it is skipped with its
+            // block, and the declarations continue after it
+            var skipsRules = parent is null && !_options.IsExcludingNesting;
 
-                return;
+            if (skipsRules && token.Type == CssTokenType.AtKeyword)
+            {
+                RaiseErrorOccurred(CssParseError.UnknownAtRule, start);
+                SkipNestedRule(ref token);
+                return false;
+            }
+
+            // what is no declaration is a nested rule (CSS Syntax 3, consume a block's contents)
+            if (parent is not null && token.IsPotentiallyNested())
+            {
+                return CreateNestedStyle(parent, owner, ref token, CssParseError.InvalidToken);
             }
 
             if (token.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose, CssTokenType.Colon) &&
@@ -929,7 +1116,12 @@ namespace AngleSharp.Css.Parser
                     name = sb.ToPool();
                 }
 
-                token = NextToken();
+                // a bracket after the delimiters, e.g. `&{ }`, still opens or closes a block
+                if (token.IsNot(CssTokenType.EndOfFile, CssTokenType.CurlyBracketClose, CssTokenType.CurlyBracketOpen) && token.Type != CssTokenType.Semicolon)
+                {
+                    token = NextToken();
+                }
+
                 CollectTrivia(owner, ref token);
 
                 if (token.Type == CssTokenType.Colon)
@@ -937,6 +1129,20 @@ namespace AngleSharp.Css.Parser
                     token = NextToken();
                     CollectTrivia(owner, ref token);
                     var value = CreateValue(ref token, out var important);
+
+                    // e.g. `a:hover { }`; only the value of a custom property may have a block
+                    if (parent is not null && token.Type == CssTokenType.CurlyBracketOpen && !name.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        token = first;
+                        return CreateNestedStyle(parent, owner, ref token, CssParseError.InvalidToken);
+                    }
+
+                    if (skipsRules && token.Type == CssTokenType.CurlyBracketOpen && !name.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        RaiseErrorOccurred(CssParseError.InvalidToken, start);
+                        SkipNestedRule(ref token);
+                        return false;
+                    }
 
                     // a custom property may be empty (e.g. `--tw-blur: ;`), and is substituted as
                     // white space then, as CSS Variables 1 says: only for others it is missing
@@ -964,9 +1170,21 @@ namespace AngleSharp.Css.Parser
                         properties.SetProperty(name, value, important ? CssKeywords.Important : null);
                     }
                 }
+                else if (parent is not null)
+                {
+                    // e.g. `a.b { }`
+                    token = first;
+                    return CreateNestedStyle(parent, owner, ref token, CssParseError.ColonMissing);
+                }
                 else
                 {
                     RaiseErrorOccurred(CssParseError.ColonMissing, token.Position);
+
+                    if (skipsRules)
+                    {
+                        SkipNestedRule(ref token);
+                        return false;
+                    }
                 }
 
                 JumpToDeclEnd(ref token);
@@ -974,6 +1192,13 @@ namespace AngleSharp.Css.Parser
             else if (token.Type != CssTokenType.EndOfFile)
             {
                 RaiseErrorOccurred(CssParseError.IdentExpected, start);
+
+                if (skipsRules)
+                {
+                    SkipNestedRule(ref token);
+                    return false;
+                }
+
                 JumpToDeclEnd(ref token);
             }
 
@@ -981,6 +1206,8 @@ namespace AngleSharp.Css.Parser
             {
                 token = NextToken();
             }
+
+            return false;
         }
 
         #endregion
@@ -993,14 +1220,14 @@ namespace AngleSharp.Css.Parser
         /// </summary>
         private String ApplyQuirks(String name, String value)
         {
-            var isNumbers = Regex.IsMatch(value, @"^\s*[+-]?(\d+\.?\d*|\.\d+)(\s+[+-]?(\d+\.?\d*|\.\d+))*\s*$");
-            var isHexColor = Regex.IsMatch(value, @"^\s*([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\s*$");
+            var isNumbers = UnitlessLengthsPattern.IsMatch(value);
+            var isHexColor = HashlessColorPattern.IsMatch(value);
 
             if ((isNumbers || isHexColor) && _context.CreateProperty(name) is CssProperty property)
             {
                 if (isNumbers && property.CanBeUnitless)
                 {
-                    return Regex.Replace(value, @"[+-]?(\d+\.?\d*|\.\d+)", "$0px");
+                    return NumberPattern.Replace(value, "$0px");
                 }
 
                 if (isHexColor && property.CanBeHashless)
@@ -1209,24 +1436,91 @@ namespace AngleSharp.Css.Parser
                 return value;
             }
 
-            return UrlPattern.Replace(value, match =>
-            {
-                var path = match.Groups["path"].Value;
-
-                if (path.Length == 0 || path.StartsWith("data:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("#", StringComparison.Ordinal))
-                {
-                    return match.Value;
-                }
-
-                var url = new Url(baseUrl, path);
-                var quote = match.Groups["quote"].Value;
-                return url.IsInvalid ? match.Value : String.Concat("url(", quote, url.Href, quote, ")");
-            });
+            return ReplaceUrls(value, baseUrl);
         }
 
-        private static readonly Regex UrlPattern = new Regex(
-            @"url\(\s*(?<quote>[""']?)(?<path>[^""')]*)\k<quote>\s*\)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        /// <summary>
+        /// Resolves the URLs of each url(...) in the value, which may be quoted. This is not done
+        /// with a regular expression, as one tries every url( of an incomplete value with every
+        /// end: the next possible end is only searched once here.
+        /// </summary>
+        private static String ReplaceUrls(String value, Url baseUrl)
+        {
+            const String function = "url(";
+            var result = default(StringBuilder);
+            var copied = 0;
+            var end = -1;
+            var start = value.IndexOf(function, StringComparison.OrdinalIgnoreCase);
+
+            while (start >= 0)
+            {
+                var next = start + function.Length;
+                var index = SkipWhiteSpace(value, next);
+                var quote = index < value.Length && value[index] is Symbols.DoubleQuote or Symbols.SingleQuote ? value[index].ToString() : String.Empty;
+                index += quote.Length;
+
+                if (end < index)
+                {
+                    end = value.IndexOfAny(UrlEnds, index);
+
+                    if (end < 0)
+                    {
+                        break;
+                    }
+                }
+
+                var close = end;
+
+                if (quote.Length > 0)
+                {
+                    close = value[end] == quote[0] ? SkipWhiteSpace(value, end + 1) : value.Length;
+                }
+
+                if (close < value.Length && value[close] == Symbols.RoundBracketClose)
+                {
+                    var path = value.Substring(index, end - index);
+                    next = close + 1;
+
+                    if (path.Length > 0 && !path.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("#", StringComparison.Ordinal))
+                    {
+                        var url = new Url(baseUrl, path);
+
+                        if (!url.IsInvalid)
+                        {
+                            result ??= new StringBuilder();
+                            result.Append(value, copied, start - copied).Append(function).Append(quote).Append(url.Href).Append(quote).Append(Symbols.RoundBracketClose);
+                            copied = next;
+                        }
+                    }
+                }
+
+                start = value.IndexOf(function, next, StringComparison.OrdinalIgnoreCase);
+            }
+
+            return result is null ? value : result.Append(value, copied, value.Length - copied).ToString();
+        }
+
+        private static Int32 SkipWhiteSpace(String value, Int32 index)
+        {
+            while (index < value.Length && Char.IsWhiteSpace(value[index]))
+            {
+                index++;
+            }
+
+            return index;
+        }
+
+        private static readonly Char[] UrlEnds = new[] { Symbols.DoubleQuote, Symbols.SingleQuote, Symbols.RoundBracketClose };
+
+        // The digits before and after the dot must not be able to match the same characters:
+        // with \d+\.?\d* the time to reject a list of numbers doubles with each of them.
+        private const String Number = @"[+-]?(\d+(\.\d*)?|\.\d+)";
+
+        private static readonly Regex NumberPattern = new Regex(Number);
+
+        private static readonly Regex UnitlessLengthsPattern = new Regex(@"^\s*" + Number + @"(\s+" + Number + @")*\s*$");
+
+        private static readonly Regex HashlessColorPattern = new Regex(@"^\s*([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\s*$");
 
         private String GetArgument(ref CssToken token)
         {

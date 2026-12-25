@@ -7,15 +7,8 @@ namespace AngleSharp.Css.Values
     /// <summary>
     /// Represents a calc multiplication expression, i.e., a * b.
     /// </summary>
-    sealed class CssCalcMulExpression : ICssCompositeValue
+    sealed class CssCalcMulExpression : CssCalcBinaryExpression
     {
-        #region Fields
-
-        private readonly ICssValue _left;
-        private readonly ICssValue _right;
-
-        #endregion
-
         #region ctor
 
         /// <summary>
@@ -24,39 +17,24 @@ namespace AngleSharp.Css.Values
         /// <param name="left">The left operand.</param>
         /// <param name="right">The right operand.</param>
         public CssCalcMulExpression(ICssValue left, ICssValue right)
+            : base(left, right)
         {
-            _left = left;
-            _right = right;
         }
 
         #endregion
 
         #region Properties
 
-        /// <summary>
-        /// Gets the left operand.
-        /// </summary>
-        public ICssValue Left => _left;
-
-        /// <summary>
-        /// Gets the right operand.
-        /// </summary>
-        public ICssValue Right => _right;
-
-        /// <summary>
-        /// Gets the CSS text representation.
-        /// </summary>
-        public String CssText => String.Concat(_left.CssText, " * ", _right.CssText);
+        /// <inheritdoc />
+        protected override String Operator => " * ";
 
         #endregion
 
         #region Methods
 
-        ICssValue ICssValue.Compute(ICssComputeContext context)
+        /// <inheritdoc />
+        protected override ICssValue Combine(ICssValue left, ICssValue right)
         {
-            var left = ComputeValue(_left, context);
-            var right = ComputeValue(_right, context);
-
             if (left is ICssMetricValue x && right is ICssMetricValue y && x.UnitString == y.UnitString)
             {
                 var result = x.Value * y.Value;
@@ -77,12 +55,10 @@ namespace AngleSharp.Css.Values
             return left is null || right is null ? null : new CssCalcMulExpression(left, right);
         }
 
-        private static ICssValue ComputeValue(ICssValue value, ICssComputeContext context)
+        protected override ICssValue ComputeOperand(ICssValue value, ICssComputeContext context)
         {
             return value is CssLengthValue length && length.Type == CssLengthValue.Unit.None ? value : value.Compute(context);
         }
-
-        Boolean IEquatable<ICssValue>.Equals(ICssValue other) => Object.ReferenceEquals(this, other);
 
         #endregion
     }

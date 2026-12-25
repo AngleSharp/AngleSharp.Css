@@ -86,7 +86,7 @@ namespace AngleSharp.Css.Values
             return null;
         }
 
-        internal ICssValue ComputeSubstituted(ICssComputeContext context)
+        internal ICssValue ComputeSubstituted(ICssComputeContext context, String propertyName)
         {
             // Direct value computation retains the public References contract.
             // Only unmodified parser-owned values use token-stream substitution
@@ -96,7 +96,7 @@ namespace AngleSharp.Css.Values
                 return ((ICssValue)this).Compute(context);
             }
 
-            var text = _tokens.Substitute(context.Resolve);
+            var text = ((ISubstitutingComputeContext)context).Substitute(_tokens, propertyName);
             return text is null ? null : ((ICssValue)new CssAnyValue(text)).Compute(context);
         }
 

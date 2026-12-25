@@ -128,7 +128,8 @@ namespace AngleSharp.Css.Declarations
 
             public ICssValue[] Split(ICssValue value)
             {
-                if (value is CssTupleValue tuple && tuple.Items.Length == 2)
+                // otherwise these are two names
+                if (value is CssTupleValue tuple && tuple.Items.Length == 2 && tuple.Items[1] is not CssIdentifierValue)
                 {
                     return new[]
                     {

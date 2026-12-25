@@ -25,6 +25,9 @@ namespace AngleSharp.Css.Values
         // the font size of the element refers to custom properties, i.e., cannot be computed
         // while they are substituted
         private Boolean _fontSizeHasReferences;
+        // the same for the line height
+        private Boolean _lineHeightHasReferences;
+        private readonly Boolean _isRoot;
 
         public CssCustomPropertyResolver(IEnumerable<ICssProperty> properties, ICssProperties? parent = null)
             : this(properties, parent, null, null)
@@ -41,6 +44,7 @@ namespace AngleSharp.Css.Values
             // the custom properties of the parent are looked up on demand instead of copied,
             // as there may be thousands of them (e.g., design tokens on :root)
             _parent = parent as CssStyleDeclaration;
+            _isRoot = parent is null;
             _registry = registry is { Count: > 0 } ? registry : null;
             _context = context;
             _initializing = true;
@@ -76,6 +80,10 @@ namespace AngleSharp.Css.Values
                 if (property.RawValue is CssReferenceValue && property.Name.Is(PropertyNames.FontSize))
                 {
                     _fontSizeHasReferences = true;
+                }
+                else if (property.RawValue is CssReferenceValue or CssChildValue && property.Name.Is(PropertyNames.LineHeight))
+                {
+                    _lineHeightHasReferences = true;
                 }
 
                 if (property.Name.StartsWith("--", StringComparison.Ordinal))
@@ -145,6 +153,7 @@ namespace AngleSharp.Css.Values
             var active = new Stack<Node>();
             var visits = new Stack<Node>();
             var component = new List<Node>();
+            var budget = new CssSubstitutionBudget(freeLength: 0);
 
             foreach (var root in nodes.Values)
             {
@@ -200,7 +209,7 @@ namespace AngleSharp.Css.Values
                         {
                             foreach (var value in node.Values)
                             {
-                                var text = value.Substitute(_resolve ??= Resolve);
+                                var text = value.Substitute(_resolve ??= Resolve, budget);
 
                                 if (text is not null)
                                 {
@@ -281,13 +290,15 @@ namespace AngleSharp.Css.Values
             }
 
             // While the custom properties are substituted (in dependency order), a value that
-            // depends on the font size is computed only if the font size does not depend on the
-            // custom properties in question, otherwise it is given as specified.
-            if (_initializing && _fontSizeHasReferences)
+            // depends on the font size (or line height) is computed only if this one does not
+            // depend on the custom properties in question, otherwise it is given as specified.
+            if (_initializing && (_fontSizeHasReferences || _lineHeightHasReferences))
             {
                 var specified = Evaluate(registration, false);
 
-                if (specified is not null && !CssPropertySyntax.IsComputationallyIndependent(specified.CssText))
+                if (specified is not null &&
+                    ((_fontSizeHasReferences && !CssPropertySyntax.IsComputationallyIndependent(specified.CssText)) ||
+                    (_lineHeightHasReferences && CssPropertySyntax.HasLineHeightUnits(specified.CssText, _isRoot))))
                 {
                     return specified;
                 }
@@ -324,6 +335,21 @@ namespace AngleSharp.Css.Values
                 {
                     return null;
                 }
+            }
+
+            return Resolve(name);
+        }
+
+        /// <summary>
+        /// Resolves the custom property for line-height, where a registered property using lh
+        /// makes a cycle, as one using em does for font-size.
+        /// </summary>
+        public ICssValue? ResolveForLineHeight(String name)
+        {
+            if (_registry?.Get(name) is { } registration && Evaluate(registration, false) is { } specified &&
+                CssPropertySyntax.HasLineHeightUnits(specified.CssText, _isRoot))
+            {
+                return null;
             }
 
             return Resolve(name);

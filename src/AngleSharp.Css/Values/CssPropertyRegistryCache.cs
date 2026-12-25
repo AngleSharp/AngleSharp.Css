@@ -140,6 +140,9 @@ namespace AngleSharp.Css.Values
                     case ICssLayerRule layer when !layer.IsStatement && CollectGates(layer.Rules, gates):
                         found = true;
                         break;
+                    case ICssScopeRule or ICssContainerRule or ICssStartingStyleRule when CollectGates(((ICssGroupingRule)rule).Rules, gates):
+                        found = true;
+                        break;
                 }
             }
 

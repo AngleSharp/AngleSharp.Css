@@ -12,7 +12,10 @@
     {
         #region Fields
 
-        private readonly Regex _regex;
+        // the pattern is the one of the style sheet, i.e., it may backtrack forever
+        private static readonly TimeSpan Timeout = TimeSpan.FromMilliseconds(250);
+
+        private readonly Regex? _regex;
 
         #endregion
 
@@ -21,7 +24,7 @@
         public RegexpFunction(String url)
             : base(FunctionNames.Regexp, url)
         {
-            _regex = new Regex(url, RegexOptions.ECMAScript | RegexOptions.CultureInvariant);
+            _regex = CreateRegex(url);
         }
 
         #endregion
@@ -30,7 +33,27 @@
 
         public override Boolean Matches(Url url)
         {
-            return _regex.IsMatch(url.Href);
+            try
+            {
+                return _regex is not null && _regex.IsMatch(url.Href);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return false;
+            }
+        }
+
+        private static Regex? CreateRegex(String? pattern)
+        {
+            try
+            {
+                return pattern is null ? null : new Regex(pattern, RegexOptions.ECMAScript | RegexOptions.CultureInvariant, Timeout);
+            }
+            catch (ArgumentException)
+            {
+                // an invalid pattern matches no document
+                return null;
+            }
         }
 
         #endregion

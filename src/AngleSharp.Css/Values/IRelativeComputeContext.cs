@@ -18,6 +18,21 @@ interface IRelativeComputeContext
     Double? RootFontSize { get; }
 
     /// <summary>
+    /// Gets the line height (in px) lh resolves against, if known.
+    /// </summary>
+    Double? LineHeight { get; }
+
+    /// <summary>
+    /// Gets the line height (in px) of the root element rlh resolves against, if known.
+    /// </summary>
+    Double? RootLineHeight { get; }
+
+    /// <summary>
+    /// Gets if the inline axis of the root element, which vi and vb refer to, is vertical.
+    /// </summary>
+    Boolean IsRootVertical { get; }
+
+    /// <summary>
     /// Gets if percentages refer to a box that is only known during layout, i.e., if they
     /// must remain percentages in the computed value.
     /// </summary>

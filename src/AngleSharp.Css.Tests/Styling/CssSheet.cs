@@ -476,7 +476,10 @@ h1 { color: blue }");
             Assert.AreEqual("p", p.SelectorText);
             Assert.AreEqual(1, p.Style.Length);
             Assert.AreEqual("color", p.Style[0]);
-            Assert.AreEqual("rgba(0, 128, 0, 1)", p.Style.GetColor());
+            // color{ } is a nested rule, and the declarations after it come after it
+            Assert.AreEqual("rgba(255, 0, 0, 1)", p.Style.GetColor());
+            Assert.AreEqual(2, p.Rules.Length);
+            Assert.AreEqual("rgba(0, 128, 0, 1)", ((ICssStyleRule)p.Rules[1]).Style.GetColor());
         }
 
         [Test]

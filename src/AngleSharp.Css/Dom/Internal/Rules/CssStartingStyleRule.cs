@@ -22,7 +22,7 @@ namespace AngleSharp.Css.Dom
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)
         {
-            var rules = formatter.BlockRules(GetFormattableRules());
+            var rules = ToCssBlock(formatter);
             writer.Write(formatter.Rule(RuleNames.StartingStyle, null, rules));
         }
     }

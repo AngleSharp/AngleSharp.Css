@@ -82,9 +82,12 @@ namespace AngleSharp.Css.Dom
             PseudoClassNames.Not,
         };
 
-        private readonly Dictionary<String, KeyPositions> _ids = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<String, KeyPositions> _classes = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<String, KeyPositions> _attributes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<String, KeyDependency> _ids = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<String, KeyDependency> _classes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<String, KeyDependency> _attributes = new(StringComparer.OrdinalIgnoreCase);
+        // the rules whose keys are not in the maps yet: these are only needed once an attribute
+        // changes, which never happens to a document that is just rendered once
+        private List<RuleInfo>? _pending = new();
         private readonly Boolean[] _volatile;
 
         #endregion
@@ -155,11 +158,7 @@ namespace AngleSharp.Css.Dom
 
             for (var i = 0; i < rules.Count; i++)
             {
-                var analysis = new Analysis(dependencies, rules[i]);
-                analysis.AddRule(rules[i], KeyPositions.Self, 0);
-                analysis.AddNested(rules[i].Rules, 0);
-
-                if (analysis.IsVolatile)
+                if (dependencies.Merge(RuleInfo.Get(rules[i])) || IsConditional(rules[i]))
                 {
                     dependencies._volatile[i] = true;
                     dependencies.HasVolatileRules = true;
@@ -169,11 +168,11 @@ namespace AngleSharp.Css.Dom
             return dependencies;
         }
 
-        public KeyPositions OfId(String? id) => Get(_ids, id);
+        public KeyDependency? OfId(String? id) => Get(StyleRuleIndex.SubjectKeyKind.Id, id);
 
-        public KeyPositions OfClass(String? name) => Get(_classes, name);
+        public KeyDependency? OfClass(String? name) => Get(StyleRuleIndex.SubjectKeyKind.Class, name);
 
-        public KeyPositions OfAttribute(String? name) => Get(_attributes, name);
+        public KeyDependency? OfAttribute(String? name) => Get(StyleRuleIndex.SubjectKeyKind.Attribute, name);
 
         /// <summary>
         /// Gets if a forced state (see PseudoClassStateStore) of the given pseudo-class changes
@@ -188,13 +187,70 @@ namespace AngleSharp.Css.Dom
 
         #region Helpers
 
-        private static KeyPositions Get(Dictionary<String, KeyPositions> map, String? key) =>
-            !String.IsNullOrEmpty(key) && map.TryGetValue(key!, out var positions) ? positions : KeyPositions.None;
-
-        private static void Add(Dictionary<String, KeyPositions> map, String key, KeyPositions position)
+        private Dictionary<String, KeyDependency> GetMap(StyleRuleIndex.SubjectKeyKind kind) => kind switch
         {
-            map.TryGetValue(key, out var positions);
-            map[key] = positions | position;
+            StyleRuleIndex.SubjectKeyKind.Id => _ids,
+            StyleRuleIndex.SubjectKeyKind.Class => _classes,
+            _ => _attributes,
+        };
+
+        private KeyDependency? Get(StyleRuleIndex.SubjectKeyKind kind, String? name)
+        {
+            if (_pending is { } infos)
+            {
+                _pending = null;
+
+                foreach (var info in infos)
+                {
+                    foreach (var key in info.Keys)
+                    {
+                        var map = GetMap(key.Kind);
+
+                        if (!map.TryGetValue(key.Name, out var added))
+                        {
+                            added = new KeyDependency();
+                            map.Add(key.Name, added);
+                        }
+
+                        added.Add(key.Position, info.Subjects);
+                    }
+                }
+            }
+
+            return !String.IsNullOrEmpty(name) && GetMap(kind).TryGetValue(name!, out var dependency) ? dependency : null;
+        }
+
+        /// <summary>
+        /// Adds what a rule depends on.
+        /// </summary>
+        /// <returns>True if the rule is volatile.</returns>
+        private Boolean Merge(RuleInfo info)
+        {
+            _pending!.Add(info);
+            Siblings |= info.Siblings;
+            Children |= info.Children;
+            Focus |= info.Focus;
+            FocusWithin |= info.FocusWithin;
+            PopoverOpen |= info.PopoverOpen;
+            Modal |= info.Modal;
+            return info.IsVolatile;
+        }
+
+        /// <summary>
+        /// Gets if the rule is in a @scope or @container rule, whose root (or container) depends
+        /// on the elements around.
+        /// </summary>
+        private static Boolean IsConditional(ICssStyleRule rule)
+        {
+            for (var outer = rule.Parent; outer is not null; outer = outer.Parent)
+            {
+                if (outer is ICssScopeRule or ICssContainerRule)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -252,6 +308,231 @@ namespace AngleSharp.Css.Dom
 
         #endregion
 
+        #region Dependencies
+
+        /// <summary>
+        /// Where a key is used, and which elements the rules using it for another element than
+        /// their subject may match: .dark .card only concerns the elements with the class card
+        /// when an ancestor becomes dark, not all of its descendants.
+        /// </summary>
+        internal sealed class KeyDependency
+        {
+            // most keys are only used for the subject itself
+            private HashSet<StyleRuleIndex.SubjectKey>? _subjects;
+            private Boolean _isAny;
+            private Boolean _hasIds;
+            private Boolean _hasClasses;
+            private Boolean _hasAttributes;
+
+            public KeyPositions Positions { get; private set; }
+
+            public void Add(KeyPositions position, StyleRuleIndex.SubjectKey[]? subjects)
+            {
+                Positions |= position;
+
+                if (position == KeyPositions.Self || _isAny)
+                {
+                    return;
+                }
+                else if (subjects is null)
+                {
+                    _isAny = true;
+                    _subjects = null;
+                    return;
+                }
+
+                _subjects ??= new HashSet<StyleRuleIndex.SubjectKey>(SubjectComparer.Instance);
+
+                foreach (var subject in subjects)
+                {
+                    _subjects.Add(subject);
+                    _hasIds |= subject.Kind == StyleRuleIndex.SubjectKeyKind.Id;
+                    _hasClasses |= subject.Kind == StyleRuleIndex.SubjectKeyKind.Class;
+                    _hasAttributes |= subject.Kind == StyleRuleIndex.SubjectKeyKind.Attribute;
+                }
+            }
+
+            /// <summary>
+            /// Gets if the element may be the subject of one of the rules. An element that had
+            /// another id, class, or attribute before is marked for this change itself.
+            /// </summary>
+            public Boolean MayConcern(IElement element)
+            {
+                if (_isAny)
+                {
+                    return true;
+                }
+                else if (_subjects is null)
+                {
+                    return false;
+                }
+                else if (_subjects.Contains(new(StyleRuleIndex.SubjectKeyKind.Tag, element.LocalName)))
+                {
+                    return true;
+                }
+
+                if (_hasIds && element.Id is { Length: > 0 } id && _subjects.Contains(new(StyleRuleIndex.SubjectKeyKind.Id, id)))
+                {
+                    return true;
+                }
+
+                if (_hasClasses && element.HasAttribute(AttributeNames.Class))
+                {
+                    var classes = element.ClassList;
+
+                    for (var i = 0; i < classes.Length; i++)
+                    {
+                        if (classes[i] is { } name && _subjects.Contains(new(StyleRuleIndex.SubjectKeyKind.Class, name)))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                if (_hasAttributes)
+                {
+                    foreach (var attribute in element.Attributes)
+                    {
+                        if (_subjects.Contains(new(StyleRuleIndex.SubjectKeyKind.Attribute, attribute.Name)))
+                        {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+
+            // as the index, which only has to find at least the matching elements
+            private sealed class SubjectComparer : IEqualityComparer<StyleRuleIndex.SubjectKey>
+            {
+                public static readonly SubjectComparer Instance = new();
+
+                public Boolean Equals(StyleRuleIndex.SubjectKey x, StyleRuleIndex.SubjectKey y) =>
+                    x.Kind == y.Kind && x.Name.Equals(y.Name, StringComparison.OrdinalIgnoreCase);
+
+                public Int32 GetHashCode(StyleRuleIndex.SubjectKey key) =>
+                    unchecked(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Name) * 31 + (Int32)key.Kind);
+            }
+        }
+
+        /// <summary>
+        /// A key a rule refers to, and where the element with it is.
+        /// </summary>
+        internal readonly struct RuleKey
+        {
+            public RuleKey(StyleRuleIndex.SubjectKeyKind kind, String name, KeyPositions position)
+            {
+                Kind = kind;
+                Name = name;
+                Position = position;
+            }
+
+            public StyleRuleIndex.SubjectKeyKind Kind { get; }
+
+            public String Name { get; }
+
+            public KeyPositions Position { get; }
+        }
+
+        /// <summary>
+        /// What a single rule depends on. As the information for the index this is kept with the
+        /// rule: the dependencies are collected again whenever a rule is inserted somewhere.
+        /// </summary>
+        internal sealed class RuleInfo
+        {
+            private List<RuleKey>? _keys;
+
+            private RuleInfo(ICssStyleRule rule)
+            {
+                var analysis = new Analysis(this, rule);
+                analysis.AddRule(rule, KeyPositions.Self, 0);
+                analysis.AddNested(rule.Rules, 0);
+
+                // a nested rule may have any other subject
+                Subjects = rule.Rules.Length == 0 && StyleRuleIndex.SelectorInfo.Get(rule).Keys is { } keys &&
+                    Array.TrueForAll(keys, m => m.Relation == StyleRuleIndex.KeyRelation.Self && m.Kind != StyleRuleIndex.SubjectKeyKind.Root) ? keys : null;
+
+                if (IsVolatile)
+                {
+                    // the analysis may have given up early, but which elements have the rule as a
+                    // candidate must be known: only these match it again (see VolatileMatches)
+                    AddCandidateKeys(rule);
+                }
+            }
+
+            /// <summary>
+            /// Gets the information, which is only kept if nothing but the selector of the rule
+            /// decides about it.
+            /// </summary>
+            public static RuleInfo Get(ICssStyleRule rule)
+            {
+                if (rule is CssStyleRule styleRule && rule.Rules.Length == 0 && styleRule.GetNestingParent() is null)
+                {
+                    return styleRule.DependencyInfo ??= new RuleInfo(rule);
+                }
+
+                return new RuleInfo(rule);
+            }
+
+            public IReadOnlyList<RuleKey> Keys => (IReadOnlyList<RuleKey>?)_keys ?? Array.Empty<RuleKey>();
+
+            /// <summary>
+            /// Gets the keys of which a matching element has at least one, or null if any
+            /// element may match.
+            /// </summary>
+            public StyleRuleIndex.SubjectKey[]? Subjects { get; }
+
+            public Boolean IsVolatile { get; set; }
+
+            public KeyPositions Siblings { get; set; }
+
+            public KeyPositions Children { get; set; }
+
+            public KeyPositions Focus { get; set; }
+
+            public KeyPositions FocusWithin { get; set; }
+
+            public KeyPositions PopoverOpen { get; set; }
+
+            public KeyPositions Modal { get; set; }
+
+            public void AddKey(StyleRuleIndex.SubjectKeyKind kind, String name, KeyPositions position)
+            {
+                if (!String.IsNullOrEmpty(name))
+                {
+                    (_keys ??= new List<RuleKey>(2)).Add(new RuleKey(kind, name, position));
+                }
+            }
+
+            /// <summary>
+            /// Adds the keys an element needs to have the rule as a candidate in the index.
+            /// </summary>
+            private void AddCandidateKeys(ICssStyleRule rule)
+            {
+                if (rule.Rules.Length > 0 || StyleRuleIndex.SelectorInfo.Get(rule).Keys is not { } keys)
+                {
+                    // a candidate for every element
+                    return;
+                }
+
+                foreach (var key in keys)
+                {
+                    if (key.Kind is StyleRuleIndex.SubjectKeyKind.Id or StyleRuleIndex.SubjectKeyKind.Class or StyleRuleIndex.SubjectKeyKind.Attribute)
+                    {
+                        AddKey(key.Kind, key.Name, key.Relation switch
+                        {
+                            StyleRuleIndex.KeyRelation.Parent => KeyPositions.Parent,
+                            StyleRuleIndex.KeyRelation.Ancestor => KeyPositions.Ancestor,
+                            _ => KeyPositions.Self,
+                        });
+                    }
+                }
+            }
+        }
+
+        #endregion
+
         #region Analysis
 
         /// <summary>
@@ -259,16 +540,20 @@ namespace AngleSharp.Css.Dom
         /// </summary>
         private sealed class Analysis
         {
-            private readonly StyleDependencies _target;
-            private readonly ICssSelectorParser? _parser;
+            private readonly RuleInfo _target;
+            private readonly ICssStyleRule _rule;
 
-            public Analysis(StyleDependencies target, ICssStyleRule rule)
+            public Analysis(RuleInfo target, ICssStyleRule rule)
             {
                 _target = target;
-                _parser = rule.Owner?.Context?.GetService<ICssSelectorParser>();
+                _rule = rule;
             }
 
-            public Boolean IsVolatile { get; set; }
+            public Boolean IsVolatile
+            {
+                get => _target.IsVolatile;
+                set => _target.IsVolatile = value;
+            }
 
             /// <summary>
             /// Adds the selector of the rule at the given position, and the one of the rule it
@@ -282,14 +567,9 @@ namespace AngleSharp.Css.Dom
                     return;
                 }
 
-                // the root of a scope depends on the elements around
-                for (var outer = rule.Parent; outer is not null; outer = outer.Parent)
+                if (rule != _rule && IsConditional(rule))
                 {
-                    if (outer is ICssScopeRule)
-                    {
-                        IsVolatile = true;
-                        break;
-                    }
+                    IsVolatile = true;
                 }
 
                 if (rule.Selector is { } selector)
@@ -297,7 +577,7 @@ namespace AngleSharp.Css.Dom
                     Add(selector, position, depth);
                 }
 
-                if (rule.Parent is CssStyleRule parent && rule is CssStyleRule { IsNested: false })
+                if (rule is CssStyleRule { IsNested: false } style && style.GetNestingParent() is { } parent)
                 {
                     AddRule(parent, Compose(position, KeyPositions.Ancestor), depth + 1);
                 }
@@ -340,12 +620,20 @@ namespace AngleSharp.Css.Dom
 
                 switch (selector)
                 {
-                    case ReferencedNestedSelector reference:
-                        // & is the selector of the rule it is nested in, at the same element
-                        Add(reference.Referenced, position, depth + 1);
+                    case NestingSelector reference:
+                        // & is the rule it is nested in, at the same element (or the root)
+                        if (reference.Rule is { } referenced)
+                        {
+                            AddRule(referenced, position, depth + 1);
+                        }
+
                         break;
                     case NestedDeclarationsSelector declarations:
-                        AddRule(declarations.Rule, position, depth + 1);
+                        if (declarations.Rule is { } outerRule)
+                        {
+                            AddRule(outerRule, position, depth + 1);
+                        }
+
                         break;
                     default:
                         selector.Accept(new Visitor(this, position, depth));
@@ -353,17 +641,10 @@ namespace AngleSharp.Css.Dom
                 }
             }
 
-            public void AddKey(Dictionary<String, KeyPositions> map, String name, KeyPositions position)
-            {
-                if (!String.IsNullOrEmpty(name))
-                {
-                    StyleDependencies.Add(map, name, position);
-                }
-            }
+            public RuleInfo Target => _target;
 
-            public StyleDependencies Target => _target;
-
-            public ICssSelectorParser? Parser => _parser;
+            // looked up on demand, as most selectors have no arguments to look into
+            public ICssSelectorParser? Parser => _rule.Owner?.Context?.GetService<ICssSelectorParser>();
         }
 
         private sealed class Visitor : ISelectorVisitor
@@ -381,12 +662,12 @@ namespace AngleSharp.Css.Dom
 
             void ISelectorVisitor.Id(String value)
             {
-                _analysis.AddKey(_analysis.Target._ids, value, _position);
+                _analysis.Target.AddKey(StyleRuleIndex.SubjectKeyKind.Id, value, _position);
             }
 
             void ISelectorVisitor.Class(String name)
             {
-                _analysis.AddKey(_analysis.Target._classes, name, _position);
+                _analysis.Target.AddKey(StyleRuleIndex.SubjectKeyKind.Class, name, _position);
             }
 
             void ISelectorVisitor.Type(String name)
@@ -405,7 +686,7 @@ namespace AngleSharp.Css.Dom
                     return;
                 }
 
-                _analysis.AddKey(_analysis.Target._attributes, local, _position);
+                _analysis.Target.AddKey(StyleRuleIndex.SubjectKeyKind.Attribute, local, _position);
             }
 
             void ISelectorVisitor.Child(String name, Int32 step, Int32 offset, ISelector selector)
@@ -439,7 +720,7 @@ namespace AngleSharp.Css.Dom
                 else if (open < 0 && (baseName.Isi(PseudoClassNames.Link) || baseName.Isi(PseudoClassNames.Visited) || baseName.Isi("any-link")))
                 {
                     // a link is an element of a kind with an href (nothing is visited)
-                    _analysis.AddKey(_analysis.Target._attributes, AttributeNames.Href, _position);
+                    _analysis.Target.AddKey(StyleRuleIndex.SubjectKeyKind.Attribute, AttributeNames.Href, _position);
                 }
                 else if (open < 0 && baseName.Isi("fullscreen"))
                 {
@@ -464,6 +745,14 @@ namespace AngleSharp.Css.Dom
                 else if (open > 0 && name[name.Length - 1] == ')' && MatchingFunctions.Any(m => m.Isi(baseName)))
                 {
                     var arguments = name.Substring(open + 1, name.Length - open - 2);
+
+                    if (arguments.IndexOf(Symbols.Ampersand) >= 0)
+                    {
+                        // the text does not tell what the & is
+                        _analysis.IsVolatile = true;
+                        return;
+                    }
+
                     var selector = _analysis.Parser?.ParseSelector(arguments);
 
                     if (selector is null)

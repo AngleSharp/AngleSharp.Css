@@ -7,15 +7,8 @@ namespace AngleSharp.Css.Values
     /// <summary>
     /// Represents a calc subtraction expression, i.e., a - b.
     /// </summary>
-    sealed class CssCalcSubExpression : ICssCompositeValue
+    sealed class CssCalcSubExpression : CssCalcBinaryExpression
     {
-        #region Fields
-
-        private readonly ICssValue _left;
-        private readonly ICssValue _right;
-
-        #endregion
-
         #region ctor
 
         /// <summary>
@@ -24,39 +17,24 @@ namespace AngleSharp.Css.Values
         /// <param name="left">The left operand.</param>
         /// <param name="right">The right operand.</param>
         public CssCalcSubExpression(ICssValue left, ICssValue right)
+            : base(left, right)
         {
-            _left = left;
-            _right = right;
         }
 
         #endregion
 
         #region Properties
 
-        /// <summary>
-        /// Gets the left operand.
-        /// </summary>
-        public ICssValue Left => _left;
-
-        /// <summary>
-        /// Gets the right operand.
-        /// </summary>
-        public ICssValue Right => _right;
-
-        /// <summary>
-        /// Gets the CSS text representation.
-        /// </summary>
-        public String CssText => String.Concat(_left.CssText, " - ", _right.CssText);
+        /// <inheritdoc />
+        protected override String Operator => " - ";
 
         #endregion
 
         #region Methods
 
-        ICssValue ICssValue.Compute(ICssComputeContext context)
+        /// <inheritdoc />
+        protected override ICssValue Combine(ICssValue left, ICssValue right)
         {
-            var left = _left.Compute(context);
-            var right = _right.Compute(context);
-
             if (left is ICssMetricValue x && right is ICssMetricValue y && x.UnitString == y.UnitString)
             {
                 var result = x.Value - y.Value;
@@ -66,8 +44,6 @@ namespace AngleSharp.Css.Values
             // The operands cannot be combined yet, e.g., a percentage of an unknown box with a length.
             return left is null || right is null ? null : new CssCalcSubExpression(left, right);
         }
-
-        Boolean IEquatable<ICssValue>.Equals(ICssValue other) => Object.ReferenceEquals(this, other);
 
         #endregion
     }

@@ -1,3 +1,41 @@
+# 1.6.2
+
+Released on Friday, December 25 2026.
+
+- Improved invalid numbers in quirks mode, incomplete `url(` values, repeated `;`, and long media conditions taking excessive time
+- Improved performance of custom properties with long names
+- Improved memory usage of long custom properties used in many declarations
+- Improved performance of rendering again after a change of an inline style, a class, or a rule
+- Improved performance of `GetComputedStyle` with large style sheets
+- Improved performance of accessing the rules of a style sheet by their index
+- Fixed `color-mix()` and `light-dark()` recursing without a limit
+- Fixed looping over an invalid `font-synthesis` or `color-scheme` value
+- Fixed long `calc()` chains (e.g. `1px + 1px + ...`) and long `@layer` names (e.g. `a.a.a...`) overflowing
+- Fixed `@document` with an invalid `regexp()` crashing
+- Fixed a rule nested with `&` in an invalid rule crashing
+- Fixed `&` referring to the wrong parent in certain nested selectors
+- Fixed `font-synthesis` setting its longhands to the whole value
+- Fixed declarations after a nested rule losing against it
+- Fixed `list-style` without a type, also when given by a variable
+- Fixed a rule nested in `@font-face`, `@page`, etc. ending the surrounding rule or dropping the declaration after it
+- Fixed `container` with several names but no type
+- Fixed rules nested in a style rule missing in the serialization
+- Fixed nested selectors starting with a tag name (e.g. `.a { p { ... } }`) or a combinator (e.g. `.a { > p { ... } }`)
+- Fixed a list of nested selectors (e.g. `.b, & > .c`) matching outside of the parent
+- Fixed unknown at-rules in a style rule dropping the declaration after them
+- Fixed units being case-sensitive
+- Fixed units with a short escape
+- Fixed concurrent reads of `SpecifiedStyle` crashing
+- Fixed `@media` in a `@scope` rule ignoring the scope
+- Fixed changes of rules nested in a group rule (e.g. `@media`) being missed after `replaceSync`
+- Added support for `@layer`, `@scope`, `@container`, and `@starting-style` nested in style rules
+- Added support for declarations and `&` in `@scope` rules
+- Added evaluation of `@container` rules when computing styles, with size and `style()` queries
+- Added the container units `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, and `cqmax`
+- Added the missing length units, e.g., `q`, `lh`, `rlh`, `cap`, `ic`, `vi`, and `vb`
+- Added `ICssContainerSizeProvider` for a layout to give the sizes of containers
+- Added `ComputeStartingStyle()` to compute the style with the `@starting-style` rules
+
 # 1.6.1
 
 Released on Monday, December 21 2026.

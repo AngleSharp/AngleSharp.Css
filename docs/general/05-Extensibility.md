@@ -8,20 +8,14 @@ AngleSharp.Css is designed to be composed through services in the AngleSharp con
 
 ## Main Extension Points
 
-- `ICssDefaultStyleSheetProvider`
-: Override or append default UA-like styles.
-- `IDeclarationFactory`
-: Customize declaration metadata and conversion.
-- `IFeatureValidatorFactory`
-: Add or replace media-feature validation behavior.
-- `IDocumentFunctionFactory`
-: Extend document-level CSS functions.
-- `IPseudoElementFactory`
-: Add pseudo-element behavior.
-- `IRenderDevice`
-: Provide device characteristics for style computation.
-- `IRenderDevicePreferences`
-: Provide the user preferences answering the user-preference media features.
+- `ICssDefaultStyleSheetProvider`: Override or append default UA-like styles.
+- `IDeclarationFactory`: Customize declaration metadata and conversion.
+- `IFeatureValidatorFactory`: Add or replace media-feature validation behavior.
+- `IDocumentFunctionFactory`: Extend document-level CSS functions.
+- `IPseudoElementFactory`: Add pseudo-element behavior.
+- `IRenderDevice`: Provide device characteristics for style computation.
+- `IRenderDevicePreferences`: Provide the user preferences answering the user-preference media features.
+- `ICssContainerSizeProvider`: Provide the sizes of query containers known from a layout (`context.SetContainerSizeProvider(...)`).
 
 ## Override The Default Stylesheet
 

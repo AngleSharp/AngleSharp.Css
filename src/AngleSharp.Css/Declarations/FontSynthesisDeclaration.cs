@@ -26,45 +26,58 @@ namespace AngleSharp.Css.Declarations
 
         public static PropertyFlags Flags = PropertyFlags.Shorthand | PropertyFlags.Inherited;
 
+        // A keyword in the shorthand sets its longhand to auto, a missing one to none.
         sealed class FontSynthesisAggregator : IValueAggregator, IValueConverter
         {
+            private static readonly ICssValue auto = new CssConstantValue<String>(CssKeywords.Auto, CssKeywords.Auto);
+            private static readonly ICssValue none = new CssConstantValue<String>(CssKeywords.None, CssKeywords.None);
+            private static readonly String[] keywords = new[] { CssKeywords.Weight, CssKeywords.Style, CssKeywords.SmallCaps };
+
             public ICssValue Convert(StringSource source)
             {
-                return FontSynthesisConverter.Convert(source);
-            }
+                var value = FontSynthesisConverter.Convert(source);
 
-            public ICssValue Merge(ICssValue[] values)
-            {
-                var weight = values[0];
-                var style = values[1];
-                var smallCaps = values[2];
-
-                // If all are null, return null
-                if (weight == null && style == null && smallCaps == null)
+                // at least one of the keywords is required
+                if (value is CssTupleValue tuple && Array.TrueForAll(tuple.Items, item => item == null))
                 {
                     return null;
                 }
 
-                // If any value is present, create a tuple
-                return new CssTupleValue(new[] { weight, style, smallCaps });
+                return value;
+            }
+
+            public ICssValue Merge(ICssValue[] values)
+            {
+                var items = new ICssValue[keywords.Length];
+                var hasKeyword = false;
+
+                for (var i = 0; i < items.Length; i++)
+                {
+                    var text = values[i]?.CssText;
+
+                    if (text == CssKeywords.Auto)
+                    {
+                        items[i] = new CssConstantValue<String>(keywords[i], keywords[i]);
+                        hasKeyword = true;
+                    }
+                    else if (text != CssKeywords.None)
+                    {
+                        // missing, or not expressible in the shorthand (e.g., inherit)
+                        return null;
+                    }
+                }
+
+                return hasKeyword ? new CssTupleValue(items) : none;
             }
 
             public ICssValue[] Split(ICssValue value)
             {
-                var tuple = value as CssTupleValue;
-
-                if (tuple != null && tuple.Items.Length == 3)
+                if (value is CssTupleValue tuple && tuple.Items.Length == keywords.Length)
                 {
-                    return new[]
-                    {
-                        tuple.Items[0],
-                        tuple.Items[1],
-                        tuple.Items[2],
-                    };
+                    return Array.ConvertAll(tuple.Items, item => item != null ? auto : none);
                 }
 
-                // For non-tuple values (like "none"), distribute to all longhands
-                return new[] { value, value, value };
+                return new[] { none, none, none };
             }
         }
     }

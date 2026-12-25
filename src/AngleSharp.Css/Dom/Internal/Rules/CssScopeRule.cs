@@ -17,11 +17,20 @@ namespace AngleSharp.Css.Dom
         {
         }
 
+        private String _scopeText;
         private String _parsedText;
         private ISelector _start;
         private ISelector _end;
 
-        public String ScopeText { get; set; }
+        public String ScopeText
+        {
+            get => _scopeText;
+            set
+            {
+                CssStyleVersion.Advance(this);
+                _scopeText = value;
+            }
+        }
 
         /// <summary>
         /// Finds the scoping root of the element (CSS Cascade 6, 2.5): the closest inclusive
@@ -83,20 +92,20 @@ namespace AngleSharp.Css.Dom
 
             if (!ReferenceEquals(text, _parsedText))
             {
-                _start = ParseScopeSelector(text, 0, out var next);
+                _start = ParseScopeSelector(text, 0, false, out var next);
                 _end = null;
                 var rest = text.Substring(next).TrimStart();
 
                 if (rest.StartsWith("to", StringComparison.OrdinalIgnoreCase))
                 {
-                    _end = ParseScopeSelector(rest, 2, out _);
+                    _end = ParseScopeSelector(rest, 2, true, out _);
                 }
 
                 _parsedText = text;
             }
         }
 
-        private ISelector ParseScopeSelector(String text, Int32 start, out Int32 next)
+        private ISelector ParseScopeSelector(String text, Int32 start, Boolean isLimit, out Int32 next)
         {
             var open = text.IndexOf('(', start);
             next = start;
@@ -120,7 +129,12 @@ namespace AngleSharp.Css.Dom
 
                     try
                     {
-                        return ParseSelector(text.Substring(open + 1, i - open - 1));
+                        var selector = text.Substring(open + 1, i - open - 1);
+
+                        // & is the style rule the scope is nested in, but the scope for its limit
+                        return NestingSelector.IsNeeded(selector, isLimit) ?
+                            NestingSelector.Parse(Owner.Context, selector, isLimit, () => new NestingSelector(this, isLimit)) :
+                            ParseSelector(selector);
                     }
                     catch
                     {
@@ -140,7 +154,7 @@ namespace AngleSharp.Css.Dom
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)
         {
-            var rules = formatter.BlockRules(GetFormattableRules());
+            var rules = ToCssBlock(formatter);
             writer.Write(formatter.Rule(RuleNames.Scope, ScopeText, rules));
         }
     }
