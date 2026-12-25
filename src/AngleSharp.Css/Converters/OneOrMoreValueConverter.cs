@@ -29,10 +29,13 @@ namespace AngleSharp.Css.Converters
 
             for (var i = 0; i < _maximum && !source.IsDone; i++)
             {
+                var start = source.Index;
                 var value = _converter.Convert(source);
                 source.SkipSpacesAndComments();
 
-                if (value == null)
+                // A converter may succeed without reading anything (e.g., WithAny if no option
+                // matched), which it would then do again for every remaining iteration.
+                if (value == null || source.Index == start)
                     break;
 
                 values.Add(value);

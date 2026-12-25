@@ -233,6 +233,47 @@ namespace AngleSharp.Css.Tests.Parsing
             Assert.AreEqual("(min-width: 1px)", ((ICssMediaRule)sheet.Rules[0]).ConditionText);
         }
 
+        [TestCase("color-mix(in srgb,", "red", ",blue)")]
+        [TestCase("color-mix(in srgb,blue,", "red", ")")]
+        [TestCase("light-dark(", "red", ",blue)")]
+        [TestCase("light-dark(blue,", "red", ")")]
+        [TestCase("light-dark(color-mix(in srgb,blue,", "red", "),blue)")]
+        [TestCase("color-mix(in srgb,", "", "")]
+        [TestCase("light-dark(", "", "")]
+        // not nested: the closing parenthesis was taken as the separator of the two colors
+        [TestCase("light-dark(red)", "", "")]
+        [TestCase("color-mix(in srgb,red)", "", "")]
+        public void DeeplyNestedColorIsInvalid(String open, String inner, String close)
+        {
+            var value = Repeat(open, Deep) + inner + Repeat(close, Deep);
+            var sheet = ParseOnSmallStack("a{color:" + value + "} b{color:blue}");
+            Assert.AreEqual(2, sheet.Rules.Length);
+            Assert.AreEqual("", ((ICssStyleRule)sheet.Rules[0]).Style.GetPropertyValue("color"));
+            Assert.AreEqual("rgba(0, 0, 255, 1)", ((ICssStyleRule)sheet.Rules[1]).Style.GetPropertyValue("color"));
+        }
+
+        [TestCase("color-mix(in srgb,", ",red)")]
+        [TestCase("color-mix(in srgb,red,", ")")]
+        [TestCase("light-dark(", ",red)")]
+        [TestCase("light-dark(red,", ")")]
+        public void ColorNestedUpToTheLimitIsValid(String open, String close)
+        {
+            var limit = CssParserOptions.DefaultMaxValueNestingDepth;
+            var style = OnSmallStack(() => ParseDeclarations("color: " + Repeat(open, limit) + "red" + Repeat(close, limit)));
+            Assert.AreEqual("rgba(255, 0, 0, 1)", style.GetPropertyValue("color"));
+            style = OnSmallStack(() => ParseDeclarations("color: " + Repeat(open, limit + 1) + "red" + Repeat(close, limit + 1)));
+            Assert.AreEqual("", style.GetPropertyValue("color"));
+        }
+
+        [Test]
+        public void ValueNestingLimitAppliesToColors()
+        {
+            var options = new CssParserOptions { MaxValueNestingDepth = 3 };
+            String ColorOf(Int32 depth) => ((ICssStyleRule)ParseStyleSheet("a{color:" + Repeat("light-dark(", depth) + "red" + Repeat(",blue)", depth) + "}", options).Rules[0]).Style.GetPropertyValue("color");
+            Assert.AreEqual("rgba(255, 0, 0, 1)", ColorOf(3));
+            Assert.AreEqual("", ColorOf(4));
+        }
+
         private static String NestedCalc(Int32 parentheses) =>
             "calc(" + Repeat("(", parentheses) + "1px" + Repeat(")", parentheses) + ")";
 

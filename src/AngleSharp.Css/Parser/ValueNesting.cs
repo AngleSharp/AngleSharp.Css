@@ -3,8 +3,8 @@ namespace AngleSharp.Css.Parser
     using System;
 
     /// <summary>
-    /// The nesting depth the value and condition parsers (calc(), @media and @supports
-    /// conditions) allow. Those parsers run inside the value converters, which do not see the
+    /// The nesting depth the value and condition parsers (calc(), color-mix(), @media
+    /// and @supports conditions) allow. Those parsers run inside the value converters, which do not see the
     /// parser options, so a parser makes its CssParserOptions.MaxValueNestingDepth current for
     /// the time it builds, which is synchronous; everything else (e.g. SetProperty on the CSSOM)
     /// gets the default.

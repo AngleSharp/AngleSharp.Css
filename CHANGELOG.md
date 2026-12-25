@@ -1,3 +1,10 @@
+# 1.6.2
+
+Released on TBD.
+
+- Fixed `color-mix()` and `light-dark()` recursing without a limit
+- Fixed looping over an invalid `font-synthesis` or `color-scheme` value
+
 # 1.6.1
 
 Released on Monday, December 21 2026.

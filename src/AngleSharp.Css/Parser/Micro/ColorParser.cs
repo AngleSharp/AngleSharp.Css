@@ -25,6 +25,12 @@ namespace AngleSharp.Css.Parser
             { FunctionNames.Lch, ParseLch },
             { FunctionNames.Oklab, ParseOklab},
             { FunctionNames.Oklch, ParseOklch },
+        };
+
+        // These take colors themselves, i.e., they recurse. The depth they get counts the color
+        // functions they are nested in, including themselves.
+        private static readonly Dictionary<String, Func<StringSource, Int32, CssColorValue?>> NestingColorFunctions = new(StringComparer.OrdinalIgnoreCase)
+        {
             { FunctionNames.LightDark, ParseLightDark },
             { FunctionNames.ColorMix, ParseColorMix },
         };
@@ -35,7 +41,7 @@ namespace AngleSharp.Css.Parser
         public static CssColorValue? ParseColor(this StringSource source)
         {
             var pos = source.Index;
-            var result = Start(source);
+            var result = Start(source, 0);
 
             if (result == null)
             {
@@ -51,7 +57,9 @@ namespace AngleSharp.Css.Parser
         public static CssColorValue? ParseCurrentColor(this StringSource source) =>
             source.IsIdentifier(CssKeywords.CurrentColor) ? CssColorValue.CurrentColor : ColorParser.ParseColor(source);
 
-        private static CssColorValue? Start(StringSource source)
+        // Beyond the limit (CssParserOptions.MaxValueNestingDepth, see ValueNesting) the color is
+        // invalid rather than a risk to the stack.
+        private static CssColorValue? Start(StringSource source, Int32 depth)
         {
             if (source.Current != Symbols.Num)
             {
@@ -65,6 +73,12 @@ namespace AngleSharp.Css.Parser
                         {
                             source.SkipCurrentAndSpaces();
                             return function.Invoke(source);
+                        }
+
+                        if (depth < ValueNesting.Limit && NestingColorFunctions.TryGetValue(ident, out var nesting))
+                        {
+                            source.SkipCurrentAndSpaces();
+                            return nesting.Invoke(source, depth + 1);
                         }
 
                         return null;
@@ -219,14 +233,19 @@ namespace AngleSharp.Css.Parser
             return null;
         }
 
-        private static CssColorValue? ParseLightDark(StringSource source)
+        private static CssColorValue? ParseLightDark(StringSource source, Int32 depth)
         {
-            var light = Start(source);
-            var c1 = source.SkipGetSkip();
-            var dark = Start(source);
-            var c2 = source.SkipGetSkip();
+            var light = Start(source, depth);
 
-            if (light != null && dark != null && c1 == Symbols.Comma && c2 == Symbols.RoundBracketClose)
+            // Without the comma there is no second color; what follows is not part of this function.
+            if (light == null || source.SkipGetSkip() != Symbols.Comma)
+            {
+                return null;
+            }
+
+            var dark = Start(source, depth);
+
+            if (dark != null && source.SkipGetSkip() == Symbols.RoundBracketClose)
             {
                 // The used color scheme is unknown while parsing, i.e., the light one is taken.
                 return light;
@@ -235,7 +254,7 @@ namespace AngleSharp.Css.Parser
             return null;
         }
 
-        private static CssColorValue? ParseColorMix(StringSource source)
+        private static CssColorValue? ParseColorMix(StringSource source, Int32 depth)
         {
             if (!source.IsIdentifier(CssKeywords.In))
             {
@@ -257,12 +276,17 @@ namespace AngleSharp.Css.Parser
             }
 
             source.SkipCurrentAndSpaces();
-            var first = ParseMixComponent(source, out var p1);
-            var c1 = source.SkipGetSkip();
-            var second = ParseMixComponent(source, out var p2);
-            var c2 = source.SkipGetSkip();
+            var first = ParseMixComponent(source, depth, out var p1);
 
-            if (first == null || second == null || c1 != Symbols.Comma || c2 != Symbols.RoundBracketClose)
+            // Without the comma there is no second color; what follows is not part of this function.
+            if (first == null || source.SkipGetSkip() != Symbols.Comma)
+            {
+                return null;
+            }
+
+            var second = ParseMixComponent(source, depth, out var p2);
+
+            if (second == null || source.SkipGetSkip() != Symbols.RoundBracketClose)
             {
                 return null;
             }
@@ -292,11 +316,11 @@ namespace AngleSharp.Css.Parser
                 alpha * Math.Min(sum, 1.0));
         }
 
-        private static CssColorValue? ParseMixComponent(StringSource source, out Double? percentage)
+        private static CssColorValue? ParseMixComponent(StringSource source, Int32 depth, out Double? percentage)
         {
             percentage = source.ParsePercent();
             source.SkipSpacesAndComments();
-            var color = Start(source);
+            var color = Start(source, depth);
             source.SkipSpacesAndComments();
 
             if (!percentage.HasValue)

@@ -21,8 +21,9 @@ namespace AngleSharp.Css.Parser
 
         /// <summary>
         /// Gets or sets how deep the parentheses and math functions of a value (calc(), min(),
-        /// max(), clamp()) and the parentheses of a @media or @supports condition may nest. A
-        /// value or condition nested deeper is invalid. It applies to what this parser parses;
+        /// max(), clamp()), the color functions taking colors (color-mix(), light-dark()) and
+        /// the parentheses of a @media or @supports condition may nest. A value or condition
+        /// nested deeper is invalid. It applies to what this parser parses;
         /// values set through the CSSOM without a parser (e.g. SetProperty) use
         /// <see cref="DefaultMaxValueNestingDepth"/>. 0, the default, uses
         /// <see cref="DefaultMaxValueNestingDepth"/>.
