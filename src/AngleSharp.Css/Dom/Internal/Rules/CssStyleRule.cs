@@ -27,6 +27,7 @@ namespace AngleSharp.Css.Dom
         private Boolean _selectorTargetsPseudo;
         private Boolean _nested;
         private StyleRuleIndex.SelectorInfo _indexInfo;
+        private StyleDependencies.RuleInfo _dependencyInfo;
 
         #endregion
 
@@ -91,6 +92,12 @@ namespace AngleSharp.Css.Dom
         {
             get => _indexInfo;
             set => _indexInfo = value;
+        }
+
+        internal StyleDependencies.RuleInfo DependencyInfo
+        {
+            get => _dependencyInfo;
+            set => _dependencyInfo = value;
         }
 
         #endregion
@@ -329,6 +336,7 @@ namespace AngleSharp.Css.Dom
             _selectorList = null;
             _selectorListTargetsPseudo = null;
             _indexInfo = null;
+            _dependencyInfo = null;
             _selector = value;
             _selectorTargetsPseudo = PseudoElementSubjectVisitor.TargetsPseudoElement(value);
             value?.Accept(this);

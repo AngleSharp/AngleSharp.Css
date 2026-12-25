@@ -34,6 +34,23 @@ namespace AngleSharp.Css.RenderTree
         // beyond, styling everything again is cheaper than finding out what changed
         private const Int32 MaxRecords = 10000;
 
+        // The inherited properties that computing the style of a child does not look at, i.e.,
+        // whose value the child only passes on unless it declares it (see StyleDiff). All others,
+        // e.g., the font size, may change what the child computes to. A property only belongs
+        // here if no value refers to it (see CssComputeContext and LogicalProperties).
+        private static readonly HashSet<String> PassedOn = new(StringComparer.Ordinal)
+        {
+            PropertyNames.Color,
+            PropertyNames.Cursor,
+            PropertyNames.FontFamily,
+            PropertyNames.FontStyle,
+            PropertyNames.LetterSpacing,
+            PropertyNames.TextAlign,
+            PropertyNames.TextTransform,
+            PropertyNames.Visibility,
+            PropertyNames.WordSpacing,
+        };
+
         private readonly IDocument _document;
         private readonly Dictionary<IElement, Entry> _entries = new();
         private readonly HashSet<IElement> _dirty = new();
@@ -42,7 +59,13 @@ namespace AngleSharp.Css.RenderTree
         private Boolean _overflow;
         private StyleCollection? _collection;
         private StyleDependencies? _dependencies;
+        private VolatileRules? _volatileRules;
         private Int64 _version;
+        private Int64 _documentVersion;
+        private Int64 _propertyVersion;
+        // if styles were kept while the rules changed, i.e., may hold declarations of rules that
+        // are not in use any more, whose sheet does not tell when they are changed themselves
+        private Boolean _outlivesRules;
         private DeviceState? _device;
         // the states of the last render that the DOM does not tell
         private IElement? _focused;
@@ -69,9 +92,10 @@ namespace AngleSharp.Css.RenderTree
         public StyleCollection? Collection => _collection;
 
         /// <summary>
-        /// Gets for each rule of the collection if it is volatile.
+        /// Gets the volatile rules of the collection.
         /// </summary>
-        public Boolean[]? VolatileRules => GetDependencies()?.VolatileRules;
+        public VolatileRules? VolatileRules => _collection is null ? null :
+            _volatileRules ??= new VolatileRules(GetDependencies()!.VolatileRules, _collection.GetIndex());
 
         #endregion
 
@@ -104,27 +128,82 @@ namespace AngleSharp.Css.RenderTree
             }
 
             Observe();
-            // the rules are the same (see below), so the sum only moves on as one of them changed
-            var version = CssStyleVersion.Of(_document) + collection.GetSheetVersions();
+            var documentVersion = CssStyleVersion.Of(_document);
+            var propertyVersion = CssStyleVersion.OfProperties;
             var device = new DeviceState(collection.Device);
 
-            if (_collection is null || _version != version || !device.Equals(_device) || !collection.HasSameRules(_collection))
+            if (_documentVersion != documentVersion || !device.Equals(_device) ||
+                (_outlivesRules && _propertyVersion != propertyVersion))
             {
                 Reset();
-                _dependencies = null;
-                _version = version;
+                _propertyVersion = propertyVersion;
+                _documentVersion = documentVersion;
                 _device = device;
-                _collection = collection;
             }
-            else if (!keepCollection)
+
+            // usually nothing but the DOM changed, which is known without collecting the rules
+            if (!keepCollection || _collection?.IsUpToDate(collection) != true)
             {
-                // the same rules in the same order, i.e., the dependencies stay
-                _collection = collection;
+                UseCollection(collection, keepCollection);
             }
 
             ProcessRecords();
             CompareStates();
             return _collection;
+        }
+
+        private void UseCollection(StyleCollection collection, Boolean keepCollection)
+        {
+            // if the rules are the same the sum only moves on as one of them changed
+            var version = collection.GetSheetVersions();
+            var hasSameRules = _collection is not null && collection.HasSameRules(_collection);
+
+            if (hasSameRules && _version == version)
+            {
+                if (!keepCollection)
+                {
+                    // the same rules in the same order, i.e., the dependencies stay
+                    _collection = collection;
+                }
+
+                return;
+            }
+
+            var propertyVersion = CssStyleVersion.OfProperties;
+
+            if (_propertyVersion != propertyVersion || _collection is null ||
+                _collection.GetRegistrations().Count > 0 || collection.GetRegistrations().Count > 0)
+            {
+                Reset();
+            }
+            else
+            {
+                // all elements are matched again, but most of them still have the same explicit
+                // style, i.e., keep their computed one
+                _outlivesRules = true;
+
+                foreach (var element in _entries.Keys)
+                {
+                    _dirty.Add(element);
+                }
+            }
+
+            _propertyVersion = propertyVersion;
+
+            if (hasSameRules && !collection.HasNestedRules)
+            {
+                // e.g., only a declaration changed: the index and the dependencies only depend
+                // on the selectors
+                collection.TakeIndex(_collection!);
+            }
+            else
+            {
+                _dependencies = null;
+                _volatileRules = null;
+            }
+
+            _version = version;
+            _collection = collection;
         }
 
         /// <summary>
@@ -140,15 +219,30 @@ namespace AngleSharp.Css.RenderTree
         /// <summary>
         /// Keeps the styles of the element.
         /// </summary>
-        public void Store(IElement element, ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computedStyle, Boolean isVolatile, Boolean hasReadContainer = false)
+        public void Store(IElement element, Entry entry)
         {
-            _entries[element] = new Entry(explicitStyle, Freeze(computedStyle), isVolatile, hasReadContainer);
-
-            if (_dirty.Count > 0)
+            if (!IsDirty(element))
+            {
+                // the same rules match the pseudo-elements
+                var former = Get(element);
+                entry.Before = former?.Before;
+                entry.After = former?.After;
+            }
+            else
             {
                 _dirty.Remove(element);
             }
+
+            _entries[element] = entry;
         }
+
+        /// <summary>
+        /// Gives the kept computed style, but inheriting from the given one of the parent, which
+        /// changed in values the element only passes on (see GetEffect).
+        /// </summary>
+        /// <returns>The style, or null if it has to be computed.</returns>
+        public static ICssStyleDeclaration? Relink(Entry entry, ICssStyleDeclaration? parentStyle) =>
+            entry.Computed is CssStyleDeclaration computed && parentStyle is CssStyleDeclaration parent ? computed.InheritingFrom(parent) : null;
 
         /// <summary>
         /// Gives the kept computed style for a node: a copy, which the node may change.
@@ -159,16 +253,36 @@ namespace AngleSharp.Css.RenderTree
         /// Gets how the computed style of an element differs from the one it had, as far as
         /// its children are concerned.
         /// </summary>
-        public static StyleDiff Compare(ICssStyleDeclaration former, ICssStyleDeclaration current)
+        /// <param name="former">The computed style the element had.</param>
+        /// <param name="current">The computed style the element has.</param>
+        /// <param name="parent">How the style of its parent differs, if known.</param>
+        public static StyleDiff Compare(ICssStyleDeclaration former, ICssStyleDeclaration current, StyleDiff? parent = null)
         {
             if (former is not CssStyleDeclaration old || current is not CssStyleDeclaration now ||
                 old.RootFontSize != now.RootFontSize || old.RootLineHeight != now.RootLineHeight ||
-                old.IsRootVertical != now.IsRootVertical || !old.InheritsLike(now))
+                old.IsRootVertical != now.IsRootVertical)
             {
                 return StyleDiff.All;
             }
 
             var names = default(HashSet<String>);
+
+            if (!old.InheritsLike(now))
+            {
+                if (parent is null || parent.IsAll || !old.HasInherited || !now.HasInherited)
+                {
+                    return StyleDiff.All;
+                }
+
+                // what is inherited only differs in what the parent does, unless declared here
+                foreach (var name in parent.Names ?? Enumerable.Empty<String>())
+                {
+                    if (!AreSame(old.GetDeclaration(name), now.GetDeclaration(name)))
+                    {
+                        (names ??= new HashSet<String>(StringComparer.Ordinal)).Add(name);
+                    }
+                }
+            }
 
             foreach (var declaration in old.GetLocalDeclarations())
             {
@@ -191,23 +305,30 @@ namespace AngleSharp.Css.RenderTree
                 return StyleDiff.Same;
             }
 
+            var inherited = default(HashSet<String>);
+
             foreach (var name in names)
             {
-                // children read the inherited values, the custom properties, and the font size
-                // of the parent; they read any other one only to inherit it explicitly (the
-                // render tree blockifies an element without looking at the parent's display)
-                if (name.StartsWith("--", StringComparison.Ordinal) ||
+                if (PassedOn.Contains(name))
+                {
+                    (inherited ??= new HashSet<String>(StringComparer.Ordinal)).Add(name);
+                }
+                else if (name.StartsWith("--", StringComparison.Ordinal) ||
                     (now.Context.GetDeclarationInfo(name).Flags & PropertyFlags.Inherited) == PropertyFlags.Inherited)
                 {
+                    // children read the inherited values, the custom properties, and the font size
+                    // of the parent; they read any other one only to inherit it explicitly (the
+                    // render tree blockifies an element without looking at the parent's display)
                     return StyleDiff.All;
                 }
             }
 
-            return new StyleDiff(names);
+            return new StyleDiff(names, inherited);
         }
 
         /// <summary>
-        /// Gets if the two explicit styles declare the same.
+        /// Gets if the two explicit styles declare the same, in the same order (which matters for
+        /// a logical property and its physical counterpart).
         /// </summary>
         public static Boolean AreSame(ICssStyleDeclaration former, ICssStyleDeclaration current)
         {
@@ -221,9 +342,11 @@ namespace AngleSharp.Css.RenderTree
                 return false;
             }
 
+            using var currents = now.GetLocalDeclarations().GetEnumerator();
+
             foreach (var declaration in old.GetLocalDeclarations())
             {
-                if (!AreSame(declaration, now.GetDeclaration(declaration.Name)))
+                if (!currents.MoveNext() || !AreSame(declaration, currents.Current))
                 {
                     return false;
                 }
@@ -233,18 +356,21 @@ namespace AngleSharp.Css.RenderTree
         }
 
         /// <summary>
-        /// Gets if the computed style of an element with the given explicit style stays the same
-        /// when the computed style of its parent changed as given.
+        /// Gets what a change of the computed style of its parent as given means for the computed
+        /// style of an element with the given explicit style.
         /// </summary>
-        public static Boolean IsUnaffected(StyleDiff parent, ICssStyleDeclaration explicitStyle)
+        public static ParentEffect GetEffect(StyleDiff parent, ICssStyleDeclaration explicitStyle)
         {
-            if (parent.IsAll || explicitStyle is not CssStyleDeclaration declarations)
+            if (ReferenceEquals(parent, StyleDiff.Same))
             {
-                return parent == StyleDiff.Same;
+                return ParentEffect.None;
             }
-            else if (parent.Names is null)
+
+            var declarations = explicitStyle as CssStyleDeclaration;
+
+            if (parent.Names is null || declarations is null)
             {
-                return true;
+                return ParentEffect.Computed;
             }
 
             // only a value the element declares (e.g. width: inherit) is taken from the parent
@@ -252,7 +378,7 @@ namespace AngleSharp.Css.RenderTree
             {
                 if (declarations.GetDeclaration(name) is not null)
                 {
-                    return false;
+                    return ParentEffect.Computed;
                 }
 
                 var info = declarations.Context.GetDeclarationInfo(name);
@@ -260,11 +386,11 @@ namespace AngleSharp.Css.RenderTree
                 if (info.Shorthands.Any(m => declarations.GetDeclaration(m) is not null) ||
                     info.Longhands.Any(m => declarations.GetDeclaration(m) is not null))
                 {
-                    return false;
+                    return ParentEffect.Computed;
                 }
             }
 
-            return true;
+            return parent.Inherited is null ? ParentEffect.None : ParentEffect.Inherited;
         }
 
         #endregion
@@ -571,10 +697,13 @@ namespace AngleSharp.Css.RenderTree
 
         /// <summary>
         /// Marks the elements that may be matched by other rules, as an element at the given
-        /// positions changed (see KeyPositions).
+        /// positions changed (see KeyPositions), or as given by the rules using a key it got or lost.
         /// </summary>
         /// <returns>False if any element may be.</returns>
-        private Boolean Mark(IElement element, KeyPositions positions)
+        private Boolean Mark(IElement element, StyleDependencies.KeyDependency? dependency) =>
+            dependency is null || Mark(element, dependency.Positions, dependency);
+
+        private Boolean Mark(IElement element, KeyPositions positions, StyleDependencies.KeyDependency? dependency = null)
         {
             if (positions == KeyPositions.None)
             {
@@ -592,12 +721,12 @@ namespace AngleSharp.Css.RenderTree
 
             if ((positions & KeyPositions.Parent) != 0)
             {
-                MarkChildren(element);
+                MarkChildren(element, dependency);
             }
 
             if ((positions & KeyPositions.Ancestor) != 0)
             {
-                MarkDescendants(element);
+                MarkDescendants(element, dependency);
             }
 
             if ((positions & (KeyPositions.Sibling | KeyPositions.ParentSibling | KeyPositions.AncestorSibling)) != 0)
@@ -606,17 +735,17 @@ namespace AngleSharp.Css.RenderTree
                 {
                     if ((positions & KeyPositions.Sibling) != 0)
                     {
-                        MarkOne(sibling);
+                        MarkOne(sibling, dependency);
                     }
 
                     if ((positions & KeyPositions.ParentSibling) != 0)
                     {
-                        MarkChildren(sibling);
+                        MarkChildren(sibling, dependency);
                     }
 
                     if ((positions & KeyPositions.AncestorSibling) != 0)
                     {
-                        MarkDescendants(sibling);
+                        MarkDescendants(sibling, dependency);
                     }
                 }
             }
@@ -624,27 +753,27 @@ namespace AngleSharp.Css.RenderTree
             return true;
         }
 
-        private void MarkOne(IElement element)
+        private void MarkOne(IElement element, StyleDependencies.KeyDependency? dependency = null)
         {
-            if (_entries.ContainsKey(element))
+            if (_entries.ContainsKey(element) && (dependency is null || dependency.MayConcern(element)))
             {
                 _dirty.Add(element);
             }
         }
 
-        private void MarkChildren(IElement element)
+        private void MarkChildren(IElement element, StyleDependencies.KeyDependency? dependency)
         {
             foreach (var child in element.Children)
             {
-                MarkOne(child);
+                MarkOne(child, dependency);
             }
         }
 
-        private void MarkDescendants(IElement element)
+        private void MarkDescendants(IElement element, StyleDependencies.KeyDependency? dependency)
         {
             foreach (var descendant in element.GetDescendants().OfType<IElement>())
             {
-                MarkOne(descendant);
+                MarkOne(descendant, dependency);
             }
         }
 
@@ -674,6 +803,7 @@ namespace AngleSharp.Css.RenderTree
 
         private void Reset()
         {
+            _outlivesRules = false;
             _entries.Clear();
             _dirty.Clear();
         }
@@ -707,11 +837,13 @@ namespace AngleSharp.Css.RenderTree
         /// </summary>
         internal sealed class Entry
         {
-            public Entry(ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computed, Boolean isVolatile, Boolean hasReadContainer)
+            public Entry(ICssStyleDeclaration explicitStyle, ICssStyleDeclaration computed, VolatileMatches? volatileMatches, Boolean hasReadContainer, Object? generation, Object? parentGeneration)
             {
+                ParentGeneration = parentGeneration;
                 Explicit = explicitStyle;
-                Computed = computed;
-                IsVolatile = isVolatile;
+                Computed = Freeze(computed);
+                Generation = generation ?? Computed;
+                VolatileMatches = volatileMatches;
                 HasReadContainer = hasReadContainer;
             }
 
@@ -723,14 +855,63 @@ namespace AngleSharp.Css.RenderTree
             public ICssStyleDeclaration Computed { get; }
 
             /// <summary>
-            /// Gets if a volatile rule may match the element, i.e., it is matched every time.
+            /// Gets the matches of the volatile rules that may match the element, which are
+            /// matched every time, or null if there are none.
             /// </summary>
-            public Boolean IsVolatile { get; }
+            public VolatileMatches? VolatileMatches { get; }
 
             /// <summary>
             /// Gets if the style has container units, i.e., it is computed every time.
             /// </summary>
             public Boolean HasReadContainer { get; }
+
+            /// <summary>
+            /// Gets what stands for the computed style: it is another object once the style
+            /// changed in a way that the children may see (see StyleChange).
+            /// </summary>
+            public Object Generation { get; }
+
+            /// <summary>
+            /// Gets or sets the generation of the parent's style that this one belongs to.
+            /// </summary>
+            public Object? ParentGeneration { get; set; }
+
+            /// <summary>
+            /// Gets or sets what is kept for the ::before of the element.
+            /// </summary>
+            public PseudoEntry? Before { get; set; }
+
+            /// <summary>
+            /// Gets or sets what is kept for the ::after of the element.
+            /// </summary>
+            public PseudoEntry? After { get; set; }
+        }
+
+        /// <summary>
+        /// The styles kept for a pseudo-element, which are the ones of the same rules as long as
+        /// its element is not marked.
+        /// </summary>
+        internal sealed class PseudoEntry
+        {
+            /// <summary>
+            /// No rule may declare the content, i.e., there is no box.
+            /// </summary>
+            public static readonly PseudoEntry None = new(null, null);
+
+            public PseudoEntry(ICssStyleDeclaration? explicitStyle, VolatileMatches? volatileMatches)
+            {
+                Explicit = explicitStyle;
+                VolatileMatches = volatileMatches;
+            }
+
+            public ICssStyleDeclaration? Explicit { get; }
+
+            public VolatileMatches? VolatileMatches { get; }
+
+            /// <summary>
+            /// Gets or sets the kept computed style, if there is content.
+            /// </summary>
+            public Entry? Styles { get; set; }
         }
 
         /// <summary>
@@ -782,28 +963,96 @@ namespace AngleSharp.Css.RenderTree
     }
 
     /// <summary>
+    /// What a change of the computed style of the parent means for the one of an element.
+    /// </summary>
+    enum ParentEffect
+    {
+        /// <summary>
+        /// The computed style stays the same.
+        /// </summary>
+        None,
+
+        /// <summary>
+        /// Only what is inherited changes, i.e., the declared values are still computed the same.
+        /// </summary>
+        Inherited,
+
+        /// <summary>
+        /// The style has to be computed again.
+        /// </summary>
+        Computed,
+    }
+
+    /// <summary>
+    /// How the computed style of a parent changed, and since when: the styles kept for a child
+    /// may be of an earlier render, e.g. if the child was in a closed details element meanwhile.
+    /// </summary>
+    readonly struct StyleChange
+    {
+        private readonly StyleDiff _diff;
+        private readonly Object? _former;
+
+        public StyleChange(StyleDiff diff, Object? former, Object current)
+        {
+            _diff = diff;
+            _former = former;
+            Current = current;
+        }
+
+        // the document element has no parent, which hence never changes
+        public static readonly StyleChange Root = new(StyleDiff.Same, null, new Object());
+
+        /// <summary>
+        /// Gets the generation of the style of the parent as it is now.
+        /// </summary>
+        public Object Current { get; }
+
+        /// <summary>
+        /// Gets how the parent changed since the given styles of a child were kept.
+        /// </summary>
+        public StyleDiff Since(RenderStyleCache.Entry child) =>
+            ReferenceEquals(child.ParentGeneration, Current) ? StyleDiff.Same :
+            _former is not null && ReferenceEquals(child.ParentGeneration, _former) ? _diff :
+            StyleDiff.All;
+    }
+
+    /// <summary>
     /// How the computed style of an element changed, as far as its children are concerned:
-    /// not at all, in the given properties only (none of which children inherit), or in a way
-    /// that may change the computed style of every child.
+    /// not at all, in the given properties only (which children do not inherit, or just pass
+    /// on), or in a way that may change the computed style of every child.
     /// </summary>
     sealed class StyleDiff
     {
-        public static readonly StyleDiff Same = new(null, false);
+        public static readonly StyleDiff Same = new(null, null, false);
 
-        public static readonly StyleDiff All = new(null, true);
+        public static readonly StyleDiff All = new(null, null, true);
 
-        public StyleDiff(HashSet<String> names)
-            : this(names, false)
+        public StyleDiff(HashSet<String> names, HashSet<String>? inherited)
+            : this(names, inherited, false)
         {
+            // for a child passing them on nothing else changed
+            ForChildren = inherited is null ? Same : inherited.Count == names.Count ? this : new StyleDiff(inherited, inherited);
         }
 
-        private StyleDiff(HashSet<String>? names, Boolean isAll)
+        private StyleDiff(HashSet<String>? names, HashSet<String>? inherited, Boolean isAll)
         {
             Names = names;
+            Inherited = inherited;
             IsAll = isAll;
+            ForChildren = this;
         }
 
         public HashSet<String>? Names { get; }
+
+        /// <summary>
+        /// Gets the ones of the names children inherit, if any.
+        /// </summary>
+        public HashSet<String>? Inherited { get; }
+
+        /// <summary>
+        /// Gets how the style of a child changed that only passes on what it inherits.
+        /// </summary>
+        public StyleDiff ForChildren { get; }
 
         public Boolean IsAll { get; }
     }

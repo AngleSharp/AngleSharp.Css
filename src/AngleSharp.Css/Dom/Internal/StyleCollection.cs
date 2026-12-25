@@ -6,25 +6,31 @@ namespace AngleSharp.Css.Dom
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
-    using System.Threading;
 
     sealed class StyleCollection : IStyleCollection
     {
         #region Fields
 
-        private readonly IEnumerable<ICssStyleSheet> _defaultSheets;
-        private readonly IEnumerable<ICssStyleSheet> _sheets;
+        private IEnumerable<ICssStyleSheet> _defaultSheets;
+        private IEnumerable<ICssStyleSheet> _sheets;
         private readonly IRenderDevice _device;
         private readonly IDocument? _document;
         private List<ICssStyleRule>? _rules;
         private List<Int32>? _layerRanks;
         private Dictionary<Int32, RuleCondition>? _conditions;
         private StyleRuleIndex? _index;
-        private List<StyleCollectionExtensions.RuleMatch>? _matches;
+        private StyleRuleIndex.ContentRules? _contentRules;
+        private Boolean _hasNestedRules;
         private Dictionary<ICssLayerRule, Layer>? _nestedLayers;
         private Int32 _defaultRuleCount;
         private CssPropertyRegistry? _registry;
         private List<Object>? _signature;
+        // what the rules were collected from (see IsUpToDate)
+        private Source[]? _sources;
+        private Int32 _defaultSourceCount;
+        private CssPropertyRegistry? _scripted;
+        private readonly List<Gate> _gates = new();
+        private readonly List<ICssStyleSheet> _effectiveSheets = new();
 
         // separates the rules of the default sheets from the author's in the signature
         private static readonly Object AuthorSheets = new();
@@ -121,22 +127,27 @@ namespace AngleSharp.Css.Dom
         internal StyleRuleIndex GetIndex() => _index ??= new StyleRuleIndex(GetRules());
 
         /// <summary>
-        /// Takes the list for the rules matching an element, which is reused from
-        /// element to element instead of growing a new one each time. The list is
-        /// taken atomically, so a concurrent cascade on the same collection gets
-        /// a new one.
+        /// Gets the rules that may declare the content of a pseudo-element.
         /// </summary>
-        internal List<StyleCollectionExtensions.RuleMatch> TakeMatches() =>
-            Interlocked.Exchange(ref _matches, null) ?? new List<StyleCollectionExtensions.RuleMatch>();
+        internal StyleRuleIndex.ContentRules GetContentRules() => _contentRules ??= new StyleRuleIndex.ContentRules(GetIndex(), GetRules());
 
         /// <summary>
-        /// Gives back the list from TakeMatches once the element's style is computed.
+        /// Gets if there are rules nested in style rules, which the signature does not tell.
         /// </summary>
-        internal void ReturnMatches(List<StyleCollectionExtensions.RuleMatch> matches)
+        internal Boolean HasNestedRules
         {
-            matches.Clear();
-            Volatile.Write(ref _matches, matches);
+            get
+            {
+                GetRules();
+                return _hasNestedRules;
+            }
         }
+
+        /// <summary>
+        /// Takes over the index of another collection that has the same rules (see HasSameRules).
+        /// The declarations of the rules may be different, but not the rules nested in them.
+        /// </summary>
+        internal void TakeIndex(StyleCollection other) => _index ??= other._index;
 
         /// <summary>
         /// Gets the rank of the cascade layer of the rule at the given index of
@@ -226,16 +237,75 @@ namespace AngleSharp.Css.Dom
             GetRules();
             var version = 0L;
 
-            foreach (var item in _signature!)
+            foreach (var sheet in _effectiveSheets)
             {
-                if (item is ICssStyleSheet sheet)
-                {
-                    version += CssStyleVersion.Of(sheet);
-                }
+                version += CssStyleVersion.Of(sheet);
             }
 
             return version;
         }
+
+        /// <summary>
+        /// Gets if the other (just created) collection would have exactly the rules of this one,
+        /// and none of them changed since this one collected them. In contrast to HasSameRules
+        /// this is known without collecting the rules of the other one, which takes a walk over
+        /// all rules of all sheets for every style computed or tree rendered: any change of a
+        /// sheet advances its version (see CssStyleVersion), so only the sheets are compared, and
+        /// the conditions depending on the device are evaluated again.
+        /// </summary>
+        internal Boolean IsUpToDate(StyleCollection other)
+        {
+            var sources = _sources;
+
+            if (_rules is null || sources is null || !ReferenceEquals(_device, other._device) ||
+                !ReferenceEquals(Scope, other.Scope) || !ReferenceEquals(_document, other._document) ||
+                !ReferenceEquals(_scripted, other.GetScriptedRegistrations()))
+            {
+                return false;
+            }
+
+            var defaults = Materialize(ref other._defaultSheets);
+            var authors = Materialize(ref other._sheets);
+
+            if (sources.Length != defaults.Count + authors.Count || _defaultSourceCount != defaults.Count)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < sources.Length; i++)
+            {
+                if (!sources[i].IsUnchanged(i < defaults.Count ? defaults[i] : authors[i - defaults.Count], _device))
+                {
+                    return false;
+                }
+            }
+
+            foreach (var gate in _gates)
+            {
+                if (!gate.IsUnchanged(_device))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static IReadOnlyList<ICssStyleSheet> Materialize(ref IEnumerable<ICssStyleSheet> sheets)
+        {
+            if (sheets is IReadOnlyList<ICssStyleSheet> list)
+            {
+                return list;
+            }
+
+            // usually a lazy query over the document
+            var result = sheets.ToList();
+            sheets = result;
+            return result;
+        }
+
+        private CssPropertyRegistry? GetScriptedRegistrations() =>
+            _document is not null ? CssScriptPropertyRegistrations.Get(_document) : null;
 
         private List<ICssStyleRule> CollectRules()
         {
@@ -243,11 +313,16 @@ namespace AngleSharp.Css.Dom
             var layers = new List<Layer>();
             _registry = new CssPropertyRegistry();
             _signature = new List<Object>();
-            AddRules(rules, layers, _defaultSheets);
+            var defaults = Materialize(ref _defaultSheets);
+            var authors = Materialize(ref _sheets);
+            var scripted = _scripted = GetScriptedRegistrations();
+            // taken before collecting: a change made meanwhile outdates the collection
+            _defaultSourceCount = defaults.Count;
+            _sources = defaults.Concat(authors).Select(sheet => new Source(sheet, _device)).ToArray();
+            AddRules(rules, layers, defaults);
             _defaultRuleCount = rules.Count;
             _signature.Add(AuthorSheets);
-            AddRules(rules, layers, WithoutEarlierDuplicates(_sheets));
-            var scripted = _document is not null ? CssScriptPropertyRegistrations.Get(_document) : null;
+            AddRules(rules, layers, WithoutEarlierDuplicates(authors));
 
             if (scripted is not null)
             {
@@ -268,6 +343,7 @@ namespace AngleSharp.Css.Dom
                 if (!sheet.IsDisabled && sheet.Media.Validate(_device))
                 {
                     _signature!.Add(sheet);
+                    _effectiveSheets.Add(sheet);
                     AddRules(rules, layers, sheet.Rules, root, null);
                 }
             }
@@ -281,9 +357,8 @@ namespace AngleSharp.Css.Dom
         /// same, but every element would be matched against both. Sheets with cascade layers
         /// are kept, as layers are ordered by their first appearance.
         /// </summary>
-        private static IEnumerable<ICssStyleSheet> WithoutEarlierDuplicates(IEnumerable<ICssStyleSheet> sheets)
+        private static IEnumerable<ICssStyleSheet> WithoutEarlierDuplicates(IReadOnlyList<ICssStyleSheet> list)
         {
-            var list = sheets as IReadOnlyList<ICssStyleSheet> ?? sheets.ToList();
             var duplicates = default(HashSet<Int32>);
             var seen = default(Dictionary<String, Int32>);
 
@@ -353,6 +428,7 @@ namespace AngleSharp.Css.Dom
 
                         if (style.Rules.Length > 0)
                         {
+                            _hasNestedRules = true;
                             AddNestedLayers(style.Rules, layer);
                         }
 
@@ -366,11 +442,11 @@ namespace AngleSharp.Css.Dom
                         }
 
                         break;
-                    case ICssMediaRule media when media.IsValid(_device):
+                    case ICssMediaRule media when IsValid(media):
                         _signature.Add(media.Rules);
                         AddRules(rules, layers, media.Rules, layer, condition);
                         break;
-                    case ICssSupportsRule supports when supports.IsValid(_device):
+                    case ICssSupportsRule supports when IsValid(supports):
                         _signature.Add(supports.Rules);
                         AddRules(rules, layers, supports.Rules, layer, condition);
                         break;
@@ -412,10 +488,10 @@ namespace AngleSharp.Css.Dom
                     case ICssStyleRule style:
                         AddNestedLayers(style.Rules, layer);
                         break;
-                    case ICssMediaRule media when media.IsValid(_device):
+                    case ICssMediaRule media when IsValid(media):
                         AddNestedLayers(media.Rules, layer);
                         break;
-                    case ICssSupportsRule supports when supports.IsValid(_device):
+                    case ICssSupportsRule supports when IsValid(supports):
                         AddNestedLayers(supports.Rules, layer);
                         break;
                     case ICssScopeRule scope:
@@ -437,7 +513,70 @@ namespace AngleSharp.Css.Dom
         private static Layer GetLayer(ICssLayerRule rule, Layer parent) =>
             String.IsNullOrWhiteSpace(rule.Name) ? parent.AddAnonymous() : parent.Resolve(rule.Name);
 
+        /// <summary>
+        /// Evaluates the condition of the @media or @supports rule, which is remembered to find
+        /// out if it still is the same (see IsUpToDate).
+        /// </summary>
+        private Boolean IsValid(ICssGroupingRule rule)
+        {
+            var gate = new Gate(rule, _device);
+            _gates.Add(gate);
+            return gate.IsValid;
+        }
+
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        #endregion
+
+        #region Sources
+
+        /// <summary>
+        /// The condition of a rule with its result for the device.
+        /// </summary>
+        private readonly struct Gate
+        {
+            private readonly ICssGroupingRule _rule;
+
+            public Gate(ICssGroupingRule rule, IRenderDevice device)
+            {
+                _rule = rule;
+                IsValid = Evaluate(rule, device);
+            }
+
+            public Boolean IsValid { get; }
+
+            public Boolean IsUnchanged(IRenderDevice device) => Evaluate(_rule, device) == IsValid;
+
+            private static Boolean Evaluate(ICssGroupingRule rule, IRenderDevice device) =>
+                rule is ICssMediaRule media ? media.IsValid(device) : ((ICssSupportsRule)rule).IsValid(device);
+        }
+
+        /// <summary>
+        /// What of a style sheet decides about its rules in the collection.
+        /// </summary>
+        private readonly struct Source
+        {
+            private readonly ICssStyleSheet _sheet;
+            private readonly Int64 _version;
+            private readonly Boolean _isDisabled;
+            private readonly Boolean _isValid;
+            private readonly String? _href;
+
+            public Source(ICssStyleSheet sheet, IRenderDevice device)
+            {
+                _sheet = sheet;
+                _version = CssStyleVersion.Of(sheet);
+                _isDisabled = sheet.IsDisabled;
+                _isValid = !_isDisabled && sheet.Media.Validate(device);
+                _href = sheet.Href;
+            }
+
+            // the changes of another implementation are not known
+            public Boolean IsUnchanged(ICssStyleSheet sheet, IRenderDevice device) =>
+                ReferenceEquals(sheet, _sheet) && sheet is CssStyleSheet && CssStyleVersion.Of(sheet) == _version &&
+                sheet.IsDisabled == _isDisabled && String.Equals(sheet.Href, _href, StringComparison.Ordinal) &&
+                (!_isDisabled && sheet.Media.Validate(device)) == _isValid;
+        }
 
         #endregion
 

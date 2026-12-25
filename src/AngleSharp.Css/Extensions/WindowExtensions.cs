@@ -206,9 +206,17 @@ namespace AngleSharp.Dom
 
                 lock (holder)
                 {
-                    if (holder.Last is { } last && last.HasSameRules(collection))
+                    if (holder.Last is { } last)
                     {
-                        return last;
+                        if (last.IsUpToDate(collection))
+                        {
+                            return last;
+                        }
+                        else if (last.HasSameRules(collection) && !collection.HasNestedRules)
+                        {
+                            // e.g., only a declaration changed
+                            collection.TakeIndex(last);
+                        }
                     }
 
                     holder.Last = collection;

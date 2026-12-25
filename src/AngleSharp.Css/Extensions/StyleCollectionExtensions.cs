@@ -241,13 +241,14 @@ namespace AngleSharp.Css
             ComputeExplicitStyle(styles, element, null, out _);
 
         /// <summary>
-        /// Computes the explicit style like ComputeExplicitStyle, and tells if one of the rules
-        /// that may match the element (its candidates) is volatile (see StyleDependencies).
+        /// Computes the explicit style like ComputeExplicitStyle, and gives the matches of the
+        /// rules that may match the element (its candidates) and are volatile (see
+        /// StyleDependencies), or null if none of them is.
         /// </summary>
-        internal static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element, Boolean[]? volatileRules, out Boolean isVolatile, RuleConditions? conditions = null)
+        internal static ICssStyleDeclaration ComputeExplicitStyle(this IStyleCollection styles, IElement element, VolatileRules? volatileRules, out VolatileMatches? volatileMatches, RuleConditions? conditions = null)
         {
             var ctx = element.Owner?.Context ?? throw new InvalidOperationException("The element must be associated with a browsing context.");
-            var matches = styles.SortBySpecificity(element, volatileRules, out isVolatile, conditions);
+            var matches = styles.SortBySpecificity(element, volatileRules, out volatileMatches, conditions);
             var computedStyle = new CssStyleDeclaration(ctx, CountDeclarations(matches));
             var i = 0;
 
@@ -264,7 +265,7 @@ namespace AngleSharp.Css
             }
 
             ApplyImportantLayerOrder(computedStyle, matches);
-            ReturnMatches(styles, matches);
+            ReturnMatches(matches);
             ApplyPartRules(styles, element, computedStyle);
 
             if (element is IHtmlElement || element is ISvgElement)
@@ -413,7 +414,7 @@ namespace AngleSharp.Css
             }
 
             ApplyImportantLayerOrder(computedStyle, matches);
-            ReturnMatches(styles, matches);
+            ReturnMatches(matches);
             computedStyle.SetDeclarations(host.GetStyleIfDeclared());
             computedStyle.SetDeclarations(shadowStyle.Where(m => m.IsImportant).ToList());
 
@@ -545,9 +546,28 @@ namespace AngleSharp.Css
         private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element) =>
             SortBySpecificity(styles, element, null, out _);
 
-        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element, Boolean[]? volatileRules, out Boolean isVolatile, RuleConditions? conditions = null)
+        /// <summary>
+        /// Gets if the volatile rules match the element as they did when its explicit style was
+        /// computed, i.e., the style is still the same.
+        /// </summary>
+        internal static Boolean HasSameVolatileMatches(this StyleCollection styles, IElement element, VolatileRules volatileRules, VolatileMatches volatileMatches, RuleConditions? conditions)
         {
-            isVolatile = false;
+            var scope = styles.Scope ?? element.Owner?.DocumentElement;
+            var matches = TakeMatches();
+
+            foreach (var i in volatileMatches.GetCandidates(volatileRules, element is IPseudoElement))
+            {
+                MatchCandidate(styles, i, element, scope, matches, ref conditions);
+            }
+
+            var isSame = volatileMatches.IsSame(matches);
+            ReturnMatches(matches);
+            return isSame;
+        }
+
+        private static List<RuleMatch> SortBySpecificity(this IStyleCollection styles, IElement element, VolatileRules? volatileRules, out VolatileMatches? volatileMatches, RuleConditions? conditions = null)
+        {
+            volatileMatches = null;
             // Resolving the scope once is equivalent to letting every TryMatch call
             // fall back to it, but avoids re-reading DocumentElement per rule.
             var scope = (styles as StyleCollection)?.Scope ?? element.Owner?.DocumentElement;
@@ -555,39 +575,28 @@ namespace AngleSharp.Css
 
             if (styles is StyleCollection collection)
             {
-                var rules = collection.GetRules();
-                var defaultRuleCount = collection.GetDefaultRuleCount();
-                var candidates = collection.GetIndex().GetCandidates(element);
-
-                if (conditions is null && collection.HasConditions)
-                {
-                    conditions = new RuleConditions(element, collection);
-                }
+                var candidates = collection.GetIndex().GetCandidates(element).GetEnumerator();
+                var recorder = default(VolatileMatches.Recorder);
 
                 // not sized for the candidates: the unkeyed rules (e.g., [data-theme] or :root)
                 // are candidates for every element, but only a few of them match; the list
                 // is reused from element to element instead
-                matches = collection.TakeMatches();
+                matches = TakeMatches();
 
                 // the candidates keep the order of the rules, as required by the cascade
-                foreach (var i in candidates)
+                while (candidates.MoveNext())
                 {
+                    var i = candidates.Current;
+                    var start = matches.Count;
+                    MatchCandidate(collection, i, element, scope, matches, ref conditions);
+
                     if (volatileRules is not null && volatileRules[i])
                     {
-                        isVolatile = true;
+                        recorder.Add(i, candidates.IsGrouped, matches, start);
                     }
-
-                    if (collection.GetCondition(i) is { } condition)
-                    {
-                        // most rules do not match, which is known without looking for a container
-                        if ((rules[i].Rules.Length == 0 && !rules[i].TryMatch(element, scope, out _)) || !Applies(condition, conditions))
-                        {
-                            continue;
-                        }
-                    }
-
-                    MapPriority(rules[i], element, scope, collection, i < defaultRuleCount, collection.GetLayerRank(i), matches, conditions);
                 }
+
+                volatileMatches = recorder.Create();
             }
             else
             {
@@ -605,6 +614,52 @@ namespace AngleSharp.Css
             matches.Sort(RuleMatchComparer.Instance);
             return matches;
         }
+
+        /// <summary>
+        /// Adds the matches of the rule at the given index of the collection.
+        /// </summary>
+        private static void MatchCandidate(StyleCollection collection, Int32 index, IElement element, IElement? scope, List<RuleMatch> matches, ref RuleConditions? conditions)
+        {
+            var rule = collection.GetRules()[index];
+
+            if (conditions is null && collection.HasConditions)
+            {
+                conditions = new RuleConditions(element, collection);
+            }
+
+            // most rules do not match, which is known without looking for a container
+            if (collection.GetCondition(index) is { } condition &&
+                ((rule.Rules.Length == 0 && !rule.TryMatch(element, scope, out _)) || !Applies(condition, conditions)))
+            {
+                return;
+            }
+
+            MapPriority(rule, element, scope, collection, index < collection.GetDefaultRuleCount(), collection.GetLayerRank(index), matches, conditions);
+        }
+
+        /// <summary>
+        /// Takes the list for the rules matching an element, which is reused from element to
+        /// element on a thread instead of growing a new one each time. Computing the style of
+        /// another element meanwhile (e.g. of a container) gets a new one.
+        /// </summary>
+        private static List<RuleMatch> TakeMatches()
+        {
+            var matches = _matches ?? new List<RuleMatch>();
+            _matches = null;
+            return matches;
+        }
+
+        /// <summary>
+        /// Gives back the list from TakeMatches once the element's style is computed.
+        /// </summary>
+        private static void ReturnMatches(List<RuleMatch> matches)
+        {
+            matches.Clear();
+            _matches = matches;
+        }
+
+        [ThreadStatic]
+        private static List<RuleMatch>? _matches;
 
         /// <summary>
         /// Counts the declarations of the matching rules: the cascade keeps at most
@@ -653,15 +708,7 @@ namespace AngleSharp.Css
                 }
             }
 
-            ReturnMatches(outer, matches);
-        }
-
-        private static void ReturnMatches(IStyleCollection styles, List<RuleMatch> matches)
-        {
-            if (styles is StyleCollection collection)
-            {
-                collection.ReturnMatches(matches);
-            }
+            ReturnMatches(matches);
         }
 
         private static void MapPriority(ICssStyleRule rule, IElement element, IElement? scope, IStyleCollection styles, Boolean isDefault, Int32 layerRank, List<RuleMatch> matches, RuleConditions? conditions)

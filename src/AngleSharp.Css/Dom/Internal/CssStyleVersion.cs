@@ -22,6 +22,19 @@ namespace AngleSharp.Css.Dom
         private const Int32 MaxImportDepth = 64;
 
         private static readonly ConditionalWeakTable<IDocument, Counter> Documents = new();
+        private static readonly Counter Properties = new();
+
+        /// <summary>
+        /// Gets the version of the properties of all rules and inline styles that were changed
+        /// themselves instead of being replaced: the explicit styles share these with the rules,
+        /// so comparing them with a former one does not tell (see RenderStyleCache).
+        /// </summary>
+        public static Int64 OfProperties => Properties.Value;
+
+        /// <summary>
+        /// Marks a property as changed itself.
+        /// </summary>
+        public static void AdvanceProperties() => Properties.Advance();
 
         /// <summary>
         /// Gets the current version of the document.

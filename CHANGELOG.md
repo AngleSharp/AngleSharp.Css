@@ -5,6 +5,9 @@ Released on Friday, December 25 2026.
 - Improved invalid numbers in quirks mode, incomplete `url(` values, repeated `;`, and long media conditions taking excessive time
 - Improved performance of custom properties with long names
 - Improved memory usage of long custom properties used in many declarations
+- Improved performance of rendering again after a change of an inline style, a class, or a rule
+- Improved performance of `GetComputedStyle` with large style sheets
+- Improved performance of accessing the rules of a style sheet by their index
 - Fixed `color-mix()` and `light-dark()` recursing without a limit
 - Fixed looping over an invalid `font-synthesis` or `color-scheme` value
 - Fixed long `calc()` chains (e.g. `1px + 1px + ...`) and long `@layer` names (e.g. `a.a.a...`) overflowing
@@ -24,6 +27,7 @@ Released on Friday, December 25 2026.
 - Fixed units with a short escape
 - Fixed concurrent reads of `SpecifiedStyle` crashing
 - Fixed `@media` in a `@scope` rule ignoring the scope
+- Fixed changes of rules nested in a group rule (e.g. `@media`) being missed after `replaceSync`
 - Added support for `@layer`, `@scope`, `@container`, and `@starting-style` nested in style rules
 - Added support for declarations and `&` in `@scope` rules
 - Added evaluation of `@container` rules when computing styles, with size and `style()` queries

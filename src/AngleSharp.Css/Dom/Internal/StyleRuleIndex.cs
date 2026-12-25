@@ -24,9 +24,6 @@ namespace AngleSharp.Css.Dom
         // the rules targeting pseudo-elements, again grouped by the element they belong to
         private readonly KeyedRules _pseudoKeys = new();
         private readonly List<Int32> _pseudo = new();
-        // the rules targeting pseudo-elements that may declare their content
-        private readonly KeyedRules _contentKeys = new();
-        private Int32 _contentCount;
 
         #endregion
 
@@ -39,6 +36,22 @@ namespace AngleSharp.Css.Dom
                 Add(rules[i], i);
             }
         }
+
+        #endregion
+
+        #region Properties
+
+        /// <summary>
+        /// Gets the (ascending) indices of the rules that could not be grouped, i.e., that are
+        /// candidates for every element.
+        /// </summary>
+        public List<Int32> Ungrouped => _keys.Ungrouped;
+
+        /// <summary>
+        /// Gets the same for the rules targeting pseudo-elements, i.e., the candidates for the
+        /// pseudo-elements of every element.
+        /// </summary>
+        public List<Int32> PseudoUngrouped => _pseudoKeys.Ungrouped;
 
         #endregion
 
@@ -71,22 +84,6 @@ namespace AngleSharp.Css.Dom
         {
             _keys.RememberAncestors(remember);
             _pseudoKeys.RememberAncestors(remember);
-            _contentKeys.RememberAncestors(remember);
-        }
-
-        /// <summary>
-        /// Checks if a rule that may match the given pseudo-element declares its
-        /// content. Without content a ::before or ::after has no box, and rules
-        /// such as *::before only setting other properties do not change that.
-        /// </summary>
-        public Boolean MayDeclareContent(IElement pseudoElement)
-        {
-            if (_contentCount == 0)
-            {
-                return false;
-            }
-
-            return pseudoElement is not PseudoElement { Host: { } host } || Collect(host, _contentKeys).Count > 0;
         }
 
         #endregion
@@ -111,21 +108,10 @@ namespace AngleSharp.Css.Dom
             {
                 _pseudo.Add(index);
                 _pseudoKeys.Add(keys, index);
-
-                // a nested rule is matched on its own, so it may declare the content
-                if (hasNested || DeclaresContent(rule.Style))
-                {
-                    _contentKeys.Add(keys, index);
-                    _contentCount++;
-                }
             }
 
             _keys.Add(keys, index);
         }
-
-        private static Boolean DeclaresContent(ICssStyleDeclaration style) => style is CssStyleDeclaration declaration ?
-            declaration.GetDeclaration(PropertyNames.Content) is not null :
-            style.Any(m => PropertyNames.Content.Equals(m.Name, StringComparison.OrdinalIgnoreCase));
 
         private static Candidates Collect(IElement element, KeyedRules keyed)
         {
@@ -323,6 +309,60 @@ namespace AngleSharp.Css.Dom
 
         #endregion
 
+        #region Content
+
+        /// <summary>
+        /// The rules targeting pseudo-elements that may declare their content. In contrast to the
+        /// index this depends on the declarations of the rules, not just on their selectors.
+        /// </summary>
+        public sealed class ContentRules
+        {
+            private readonly KeyedRules _keys = new();
+            private readonly Int32 _count;
+
+            public ContentRules(StyleRuleIndex index, IReadOnlyList<ICssStyleRule> rules)
+            {
+                foreach (var i in index._pseudo)
+                {
+                    var rule = rules[i];
+                    var hasNested = rule.Rules.Length > 0;
+
+                    // a nested rule is matched on its own, so it may declare the content
+                    if (hasNested || DeclaresContent(rule.Style))
+                    {
+                        _keys.Add(hasNested ? null : SelectorInfo.Get(rule).Keys, i);
+                        _count++;
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Starts or stops remembering the candidates the ancestors bring (see the index).
+            /// </summary>
+            public void RememberAncestors(Boolean remember) => _keys.RememberAncestors(remember);
+
+            /// <summary>
+            /// Checks if a rule that may match the given pseudo-element declares its
+            /// content. Without content a ::before or ::after has no box, and rules
+            /// such as *::before only setting other properties do not change that.
+            /// </summary>
+            public Boolean MayDeclareContent(IElement pseudoElement)
+            {
+                if (_count == 0)
+                {
+                    return false;
+                }
+
+                return pseudoElement is not PseudoElement { Host: { } host } || Collect(host, _keys).Count > 0;
+            }
+
+            private static Boolean DeclaresContent(ICssStyleDeclaration style) => style is CssStyleDeclaration declaration ?
+                declaration.GetDeclaration(PropertyNames.Content) is not null :
+                style.Any(m => PropertyNames.Content.Equals(m.Name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        #endregion
+
         #region Candidates
 
         /// <summary>
@@ -362,6 +402,11 @@ namespace AngleSharp.Css.Dom
 
                 public Int32 Current { get; private set; }
 
+                /// <summary>
+                /// Gets if the current rule is one of the grouped ones.
+                /// </summary>
+                public Boolean IsGrouped { get; private set; }
+
                 public Boolean MoveNext()
                 {
                     var hasUngrouped = _i < _ungrouped.Count;
@@ -370,11 +415,13 @@ namespace AngleSharp.Css.Dom
                     if (hasUngrouped && (!hasGrouped || _ungrouped[_i] < _grouped![_j]))
                     {
                         Current = _ungrouped[_i++];
+                        IsGrouped = false;
                         return true;
                     }
                     else if (hasGrouped)
                     {
                         Current = _grouped![_j++];
+                        IsGrouped = true;
                         return true;
                     }
 
@@ -479,7 +526,7 @@ namespace AngleSharp.Css.Dom
         /// </summary>
         internal sealed class SelectorInfo
         {
-            private SelectorInfo(ISelector? selector, ICssSelectorParser? parser)
+            private SelectorInfo(ISelector? selector, Func<ICssSelectorParser?> parser)
             {
                 Keys = SubjectKeyVisitor.GetKeys(selector, parser);
                 TargetsPseudo = selector is not null && PseudoElementSubjectVisitor.TargetsPseudoElement(selector);
@@ -501,7 +548,7 @@ namespace AngleSharp.Css.Dom
 
             // the parser of the rule is needed to look into :is() and the like
             private static SelectorInfo Create(ICssStyleRule rule) =>
-                new(rule.Selector, rule.Owner?.Context?.GetService<ICssSelectorParser>());
+                new(rule.Selector, () => rule.Owner?.Context?.GetService<ICssSelectorParser>());
         }
 
         /// <summary>
@@ -567,21 +614,21 @@ namespace AngleSharp.Css.Dom
             private const Int32 MaxArgumentDepth = 8;
 
             private readonly ISelector _selector;
-            private readonly ICssSelectorParser? _parser;
+            private readonly Func<ICssSelectorParser?> _parser;
             private readonly Int32 _depth;
             private SubjectKey[]? _keys;
 
-            private SubjectKeyVisitor(ISelector selector, ICssSelectorParser? parser, Int32 depth)
+            private SubjectKeyVisitor(ISelector selector, Func<ICssSelectorParser?> parser, Int32 depth)
             {
                 _selector = selector;
                 _parser = parser;
                 _depth = depth;
             }
 
-            public static SubjectKey[]? GetKeys(ISelector? selector, ICssSelectorParser? parser) =>
+            public static SubjectKey[]? GetKeys(ISelector? selector, Func<ICssSelectorParser?> parser) =>
                 GetKeys(selector, parser, 0);
 
-            private static SubjectKey[]? GetKeys(ISelector? selector, ICssSelectorParser? parser, Int32 depth)
+            private static SubjectKey[]? GetKeys(ISelector? selector, Func<ICssSelectorParser?> parser, Int32 depth)
             {
                 // a forced pseudo-class matches independent of its own selector, which the
                 // root group considers (see Collect)
@@ -638,9 +685,9 @@ namespace AngleSharp.Css.Dom
                 // of the arguments, i.e., it requires one of their keys - just as a list does
                 var arguments = _depth < MaxArgumentDepth ? GetArguments(name) : null;
 
-                if (arguments is not null && _parser is not null)
+                if (arguments is not null && _parser() is { } parser)
                 {
-                    var selector = _parser.ParseSelector(arguments);
+                    var selector = parser.ParseSelector(arguments);
 
                     // the arguments form a forgiving list, which may have dropped arguments that
                     // are valid only where the rule is (e.g., nested); then the keys are incomplete

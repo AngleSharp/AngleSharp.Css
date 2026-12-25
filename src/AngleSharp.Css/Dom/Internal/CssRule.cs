@@ -65,13 +65,24 @@ namespace AngleSharp.Css.Dom
 
         public ICssStyleSheet Owner
         {
-            get => _owner;
+            get
+            {
+                // a rule nested in another one moves with it, e.g., to the sheet of replaceSync
+                var rule = this;
+
+                while (rule._parent is CssRule parent)
+                {
+                    rule = parent;
+                }
+
+                return rule._owner;
+            }
             set => _owner = value;
         }
 
         public CssRuleType Type => _type;
 
-        public ICssParser Parser => _owner.Context.GetService<ICssParser>();
+        public ICssParser Parser => Owner.Context.GetService<ICssParser>();
 
         #endregion
 
@@ -135,7 +146,7 @@ namespace AngleSharp.Css.Dom
 
         protected ISelector ParseSelector(String selectorText)
         {
-            var parser = _owner.Context.GetService<ICssSelectorParser>();
+            var parser = Owner.Context.GetService<ICssSelectorParser>();
             return parser.ParseSelector(selectorText);
         }
 

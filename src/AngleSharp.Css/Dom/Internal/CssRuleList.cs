@@ -17,6 +17,10 @@ namespace AngleSharp.Css.Dom
         // what the list belongs to (see CssStyleVersion): a sheet or a rule
         private readonly ICssStyleSheet? _sheet;
         private readonly ICssRule? _rule;
+        // the comments in the list, which are only there for the serialization
+        private Int32 _comments;
+        // the rules without the comments, created on demand if there are any (see GetVisibleRules)
+        private List<ICssRule>? _visible;
 
         #endregion
 
@@ -60,23 +64,7 @@ namespace AngleSharp.Css.Dom
             }
         }
 
-        public Int32 Length
-        {
-            get
-            {
-                var count = 0;
-
-                for (var i = 0; i < _rules.Count; i++)
-                {
-                    if (!IsCommentRule(_rules[i]))
-                    {
-                        count++;
-                    }
-                }
-
-                return count;
-            }
-        }
+        public Int32 Length => _rules.Count - _comments;
 
         #endregion
 
@@ -85,6 +73,8 @@ namespace AngleSharp.Css.Dom
         public void Clear()
         {
             _rules.Clear();
+            _comments = 0;
+            _visible = null;
             Advance();
             CssPropertyRegistryCache.Invalidate();
         }
@@ -111,6 +101,7 @@ namespace AngleSharp.Css.Dom
                 if (index >= 0)
                 {
                     _rules.RemoveAt(index);
+                    Count(rule, -1);
                     Invalidate(rule);
                 }
             }
@@ -141,6 +132,8 @@ namespace AngleSharp.Css.Dom
                 _rules.Insert(actualIndex, rule);
             }
 
+            Count(rule, 1);
+
             Invalidate(rule);
         }
 
@@ -149,6 +142,7 @@ namespace AngleSharp.Css.Dom
             if (rule != null)
             {
                 _rules.Add(rule);
+                Count(rule, 1);
                 Invalidate(rule);
             }
         }
@@ -160,8 +154,12 @@ namespace AngleSharp.Css.Dom
                 return;
             }
 
-            var oldLength = _rules.Count;
-            _rules.AddRange(rules);
+            foreach (var rule in rules)
+            {
+                _rules.Add(rule);
+                Count(rule, 1);
+            }
+
             Advance();
             CssPropertyRegistryCache.Invalidate();
         }
@@ -228,31 +226,41 @@ namespace AngleSharp.Css.Dom
 
         private ICssRule GetRuleAt(Int32 index)
         {
-            if (index < 0)
+            var rules = GetVisibleRules();
+
+            if (index < 0 || index >= rules.Count)
             {
                 throw new DomException(DomError.IndexSizeError);
             }
 
-            var visible = 0;
+            return rules[index];
+        }
 
-            for (var i = 0; i < _rules.Count; i++)
+        /// <summary>
+        /// Gets the rules without the comments. Walking the rules by their index is common (e.g.,
+        /// by a script), so this must not look through all rules for each of them.
+        /// </summary>
+        private List<ICssRule> GetVisibleRules()
+        {
+            if (_comments == 0)
             {
-                var rule = _rules[i];
-
-                if (IsCommentRule(rule))
-                {
-                    continue;
-                }
-
-                if (visible == index)
-                {
-                    return rule;
-                }
-
-                visible++;
+                return _rules;
             }
 
-            throw new DomException(DomError.IndexSizeError);
+            return _visible ??= _rules.FindAll(rule => !IsCommentRule(rule));
+        }
+
+        /// <summary>
+        /// Follows a rule that was added to (1) or removed from (-1) the list.
+        /// </summary>
+        private void Count(ICssRule rule, Int32 change)
+        {
+            _visible = null;
+
+            if (IsCommentRule(rule))
+            {
+                _comments += change;
+            }
         }
 
         private Int32 GetActualIndex(Int32 visibleIndex)
@@ -260,6 +268,11 @@ namespace AngleSharp.Css.Dom
             if (visibleIndex < 0)
             {
                 throw new DomException(DomError.IndexSizeError);
+            }
+
+            if (_comments == 0)
+            {
+                return visibleIndex <= _rules.Count ? visibleIndex : throw new DomException(DomError.IndexSizeError);
             }
 
             var visible = 0;
