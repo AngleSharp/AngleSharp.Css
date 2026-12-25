@@ -64,7 +64,7 @@ namespace AngleSharp.Css.Tests.Parsing
 
         private static ICssStyleDeclaration ComputedStyle(String css, String body = "<p>x</p>")
         {
-            var document = ParseDocument("<!DOCTYPE html><style>" + css + "</style>" + body);
+            var document = ParseDocumentOnScreen("<!DOCTYPE html><style>" + css + "</style>" + body);
             return document.DefaultView.GetComputedStyle(document.QuerySelector("p"));
         }
 
@@ -202,7 +202,7 @@ namespace AngleSharp.Css.Tests.Parsing
                 return style.Where(m => m.Name.StartsWith("--b")).Sum(m => (Int64)(m.RawValue?.CssText.Length ?? 0));
             });
             Assert.Greater(total, 0);
-            Assert.LessOrEqual(total, CssVariableValue.MaxTotalSubstitutionLength);
+            Assert.LessOrEqual(total, CssSubstitutionBudget.MaxTotalLength);
         }
 
         [TestCase("var(")]
@@ -285,6 +285,123 @@ namespace AngleSharp.Css.Tests.Parsing
                 document.QuerySelector("div").ClassName = "b";
                 return document.DefaultView.Render();
             }));
+        }
+
+        [TestCase("var(--a17)")]
+        [TestCase("var(--a17) x")]
+        [TestCase("var(--a17) var(--a17) var(--a17)")]
+        public void LongVariableInEveryPropertyIsNotCopiedForEach(String value)
+        {
+            var css = new StringBuilder("--a0: red;");
+
+            for (var i = 1; i <= 17; i++)
+            {
+                css.Append($"--a{i}: var(--a{i - 1}) var(--a{i - 1});");
+            }
+
+            foreach (var name in typeof(PropertyNames).GetFields().Select(m => (String)m.GetValue(null)))
+            {
+                css.Append(name).Append(':').Append(value).Append(';');
+            }
+
+            css.Append("--short: 1px; padding-left: var(--short)");
+            ComputedStyle("p { " + css + " }");
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var style = ComputedStyle("p { " + css + " }");
+            Assert.Less(GC.GetAllocatedBytesForCurrentThread() - before, 200L * 1024 * 1024);
+            // is not affected by the others
+            Assert.AreEqual("1px", style.GetPropertyValue("padding-left"));
+        }
+
+        [Test]
+        public void LongVariableIsCountedOnceForAShorthand()
+        {
+            var url = "data:image/png;base64," + new String('A', 900 * 1024);
+            var style = ComputedStyle("p { --image: url(" + url + "); background: var(--image) no-repeat; border-image: var(--image) 1; mask-image: var(--image) }");
+            StringAssert.Contains(url, style.GetPropertyValue("background-image"));
+            StringAssert.Contains(url, style.GetPropertyValue("border-image-source"));
+            StringAssert.Contains(url, style.GetPropertyValue("mask-image"));
+            Assert.AreEqual("no-repeat", style.GetPropertyValue("background-repeat"));
+        }
+
+        [TestCase("@scope (&) { ")]
+        [TestCase("@scope (& &) { ")]
+        [TestCase("@media all { && { ")]
+        [TestCase("@layer { div { ")]
+        [TestCase("div { ")]
+        [TestCase("> div { ")]
+        public void NestedGroupRulesAreMatchedInTime(String block)
+        {
+            var body = Repeat("<div>", 40) + "<p>x</p>";
+            var css = "div { " + Repeat(block + "div { ", 12) + "color: red";
+            Run(() => ComputedStyle(css, body));
+        }
+
+        [TestCase("a ")]
+        [TestCase("a:")]
+        [TestCase("a:b ")]
+        [TestCase("a;")]
+        [TestCase("a:b{}")]
+        [TestCase("a{}")]
+        [TestCase("a{}color:red;")]
+        [TestCase("@media{}color:red;")]
+        [TestCase("@a ")]
+        [TestCase("@a{}")]
+        [TestCase("@media ")]
+        [TestCase("@scope{a:b}")]
+        [TestCase("> &,")]
+        public void NestedRulesAreParsedInTime(String text)
+        {
+            Run(() => ParseStyleSheet("p { " + Repeat(text, 40000)));
+            Run(() => ParseStyleSheet("@scope { " + Repeat(text, 40000)));
+        }
+
+        [Test]
+        public void ManyDeclarationsBetweenNestedRulesAreSerializedInTime()
+        {
+            var sheet = Run(() => ParseStyleSheet("p { " + Repeat("a { width: 1px } color: red; ", 20000) + "}"));
+            var text = Run(() => sheet.ToCss());
+            Assert.AreEqual(40000, ((ICssStyleRule)ParseStyleSheet(text).Rules[0]).Rules.Length);
+        }
+
+        [TestCase("(")]
+        [TestCase("not ")]
+        [TestCase("not (")]
+        [TestCase("style(")]
+        [TestCase("style((")]
+        [TestCase("style(--x:(")]
+        [TestCase("(a:b) and ")]
+        [TestCase("(width > 1px) or ")]
+        [TestCase("a(b) and ")]
+        [TestCase("((a) b")]
+        [TestCase("/**/")]
+        [TestCase("\"")]
+        public void LongContainerConditionIsParsedInTime(String text)
+        {
+            Run(() => ParseStyleSheet("@container " + Repeat(text, 40000) + " { p { color: red } }"));
+            Run(() => ParseStyleSheet("@container " + Repeat(text, 40000) + "(width > 1px)" + Repeat(")", 40000) + " { p { color: red } }"));
+        }
+
+        [TestCase("(width > 1px)")]
+        [TestCase("none-of-them (width > 1px)")]
+        [TestCase("(height > 1em)")]
+        [TestCase("style(--x: var(--long))")]
+        [TestCase("style(--long: var(--long))")]
+        public void ContainersOfADeepDocumentAreFoundInTime(String condition)
+        {
+            var body = Repeat("<div>", 60) + Repeat("<p>x</p>", 400);
+            var css = "body { container: a / inline-size; --long: " + Repeat("x ", 100000) + "} " + Repeat("@container " + condition + " { p { color: red } } ", 50);
+            var document = Run(() => ParseDocumentOnScreen("<!DOCTYPE html><style>" + css + "</style><body>" + body));
+            Run(() => document.DefaultView.Render());
+        }
+
+        [Test]
+        public void WidthOfADeepContainerDoesNotOverflow()
+        {
+            var css = "div { container-type: inline-size; padding-left: 0.01px } @container (width > 1200px) { p { color: red } }";
+            var document = Run(() => ParseDocumentOnScreen("<!DOCTYPE html><style>" + css + "</style><body>" + Repeat("<div>", 400) + "<p>x</p>"));
+            var style = Run(() => document.DefaultView.GetComputedStyle(document.QuerySelector("p")));
+            Assert.AreEqual("rgba(255, 0, 0, 1)", style.GetPropertyValue("color"));
         }
     }
 }

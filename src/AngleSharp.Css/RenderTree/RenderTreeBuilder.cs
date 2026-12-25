@@ -8,6 +8,7 @@ namespace AngleSharp.Css.RenderTree
     using AngleSharp.Html.Dom;
     using AngleSharp.Text;
     using System;
+    using System.Collections.Concurrent;
     using System.Collections.Generic;
     using System.Linq;
     using System.Runtime.CompilerServices;
@@ -61,6 +62,8 @@ namespace AngleSharp.Css.RenderTree
 
         private Int32 _elementsMatched;
 
+        private ConcurrentDictionary<ElementRenderNode, ContainerScope>? _containerScopes;
+
         internal RenderStyleCache StyleCache => _styleCache;
 
         public IRenderDevice DefaultDevice => _context.GetService<IRenderDevice>() ?? new DefaultRenderDevice();
@@ -92,6 +95,7 @@ namespace AngleSharp.Css.RenderTree
 
             _cascadedStyles.Clear();
             _renderedNodes.Clear();
+            _containerScopes = collection.HasConditions ? new ConcurrentDictionary<ElementRenderNode, ContainerScope>() : null;
             _elementsMatched = 0;
             StylesComputed = 0;
             // the DOM does not change while the tree is built
@@ -109,6 +113,7 @@ namespace AngleSharp.Css.RenderTree
                 index.RememberAncestors(false);
                 _explicitStyles = null;
                 _explicitStylesCollection = null;
+                _containerScopes = null;
             }
         }
 
@@ -146,13 +151,21 @@ namespace AngleSharp.Css.RenderTree
             var styles = new ICssStyleDeclaration?[elements.Count];
             var volatiles = new Boolean[elements.Count];
             var matched = 0;
+            var hasConditions = collection.HasConditions;
 
             Parallel.For(0, elements.Count, i =>
             {
                 try
                 {
-                    styles[i] = collection.ComputeExplicitStyle(elements[i], volatileRules, out volatiles[i]);
-                    Interlocked.Increment(ref matched);
+                    // what depends on a container has to wait for the computed styles of the ancestors
+                    var conditions = hasConditions ? new RuleConditions(elements[i], collection) { IsDeferring = true } : null;
+                    var style = collection.ComputeExplicitStyle(elements[i], volatileRules, out volatiles[i], conditions);
+
+                    if (conditions is not { WasDeferred: true })
+                    {
+                        styles[i] = style;
+                        Interlocked.Increment(ref matched);
+                    }
                 }
                 catch
                 {
@@ -331,9 +344,10 @@ namespace AngleSharp.Css.RenderTree
             if (explicitStyle is null)
             {
                 _elementsMatched++;
+                var conditions = CreateConditions(element, collection, parent);
                 explicitStyle = shadowCollection is not null
-                    ? collection.ComputeHostStyle(shadowCollection, element)
-                    : collection.ComputeExplicitStyle(element, cacheable ? cache!.VolatileRules : null, out isVolatile);
+                    ? collection.ComputeHostStyle(shadowCollection, element, conditions)
+                    : collection.ComputeExplicitStyle(element, cacheable ? cache!.VolatileRules : null, out isVolatile, conditions);
             }
 
             ICssStyleDeclaration computedStyle;
@@ -378,6 +392,33 @@ namespace AngleSharp.Css.RenderTree
             return node;
         }
 
+        /// <summary>
+        /// Gets the conditions of the @container rules for an element below the given node, whose
+        /// computed style (and the ones of the nodes above) they are evaluated against.
+        /// </summary>
+        private RuleConditions? CreateConditions(IElement element, StyleCollection collection, ElementRenderNode? parent) =>
+            collection.HasConditions ? new RuleConditions(element, collection, parent is not null ? () => GetScope(parent, collection) : null) : null;
+
+        private ContainerScope GetScope(ElementRenderNode node, StyleCollection collection)
+        {
+            // shared while a complete tree is built
+            var scopes = _containerScopes;
+
+            if (scopes is null || !scopes.TryGetValue(node, out var scope))
+            {
+                scope = new ContainerScope(node.Ref, node.ComputedStyle, collection, () => node.Parent is { } parent ?
+                    GetScope(parent, collection) :
+                    StyleCollectionExtensions.ComputeParentScope(node.Ref, collection));
+
+                if (scopes is not null)
+                {
+                    scopes[node] = scope;
+                }
+            }
+
+            return scope;
+        }
+
         private void AddChildren(ElementRenderNode node, List<IRenderNode> children, StyleCollection collection, StyleCollection? shadowCollection, StyleCollection? slottedCollection, Boolean partial, RenderStyleCache? cache = null, StyleDiff? diff = null)
         {
             var element = node.Ref;
@@ -418,7 +459,7 @@ namespace AngleSharp.Css.RenderTree
                 return;
             }
 
-            foreach (var child in GetFlatChildren(element, collection, shadowCollection, slottedCollection))
+            foreach (var child in GetFlatChildren(node, collection, shadowCollection, slottedCollection))
             {
                 if (child.Node is IElement childElement)
                 {
@@ -533,23 +574,25 @@ namespace AngleSharp.Css.RenderTree
         /// is styled by the shadow root's own style sheets, and a slot in there shows the light
         /// nodes assigned to it (styled as part of the host's tree) or else its own children.
         /// </summary>
-        private static IEnumerable<FlatChild> GetFlatChildren(
-            IElement element,
+        private IEnumerable<FlatChild> GetFlatChildren(
+            ElementRenderNode node,
             StyleCollection collection,
             StyleCollection? shadowCollection,
             StyleCollection? slottedCollection)
         {
+            var element = node.Ref;
+
             if (shadowCollection is not null)
             {
-                return ExpandSlots(element.ShadowRoot!.ChildNodes, shadowCollection, collection);
+                return ExpandSlots(node, element.ShadowRoot!.ChildNodes, shadowCollection, collection);
             }
 
             if (IsClosedDetails(element))
             {
-                return ExpandSlots(GetSummary(element), collection, slottedCollection);
+                return ExpandSlots(node, GetSummary(element), collection, slottedCollection);
             }
 
-            return ExpandSlots(element.ChildNodes, collection, slottedCollection);
+            return ExpandSlots(node, element.ChildNodes, collection, slottedCollection);
         }
 
         /// <summary>
@@ -587,7 +630,8 @@ namespace AngleSharp.Css.RenderTree
             return new StyleCollection(_defaultSheets, shadowSheets, collection.Device, element) { OuterProvider = () => collection };
         }
 
-        private static IEnumerable<FlatChild> ExpandSlots(
+        private IEnumerable<FlatChild> ExpandSlots(
+            ElementRenderNode parent,
             IEnumerable<INode> nodes,
             StyleCollection collection,
             StyleCollection? slottedCollection)
@@ -597,7 +641,7 @@ namespace AngleSharp.Css.RenderTree
                 if (slottedCollection is not null && node is IHtmlSlotElement slot)
                 {
                     // a hidden slot hides what it shows, e.g. :host(:not([open])) slot { display: none }
-                    if (collection.ComputeExplicitStyle(slot).GetPropertyValue(PropertyNames.Display).Is(CssKeywords.None))
+                    if (collection.ComputeExplicitStyle(slot, null, out _, CreateConditions(slot, collection, parent)).GetPropertyValue(PropertyNames.Display).Is(CssKeywords.None))
                     {
                         continue;
                     }
@@ -613,7 +657,7 @@ namespace AngleSharp.Css.RenderTree
                     }
                     else
                     {
-                        foreach (var fallback in ExpandSlots(slot.ChildNodes, collection, slottedCollection))
+                        foreach (var fallback in ExpandSlots(parent, slot.ChildNodes, collection, slottedCollection))
                         {
                             yield return fallback;
                         }
@@ -658,7 +702,7 @@ namespace AngleSharp.Css.RenderTree
                 return null;
             }
 
-            var explicitStyle = collection.ComputeExplicitStyle(pseudo);
+            var explicitStyle = collection.ComputeExplicitStyle(pseudo, null, out _, CreateConditions(pseudo, collection, parent));
 
             // Without a declaration `content` keeps its initial value `normal` (it is not inherited),
             // so no box is generated and the (expensive) computation of the full style can be skipped.

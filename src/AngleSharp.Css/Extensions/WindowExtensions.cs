@@ -127,6 +127,34 @@ namespace AngleSharp.Dom
         }
 
         /// <summary>
+        /// Computes the style of an element including the rules in @starting-style, i.e., the
+        /// values its transitions start from when it is shown for the first time. As in the
+        /// browsers <see cref="GetComputedStyle"/> does not include these rules.
+        /// </summary>
+        /// <param name="window">The window to extend with the functionality.</param>
+        /// <param name="element">The element to compute the style for.</param>
+        /// <param name="pseudo">The optional pseudo selector to use.</param>
+        /// <returns>The style declaration, or null if no rule in @starting-style applies.</returns>
+        public static ICssStyleDeclaration? ComputeStartingStyle(this IWindow window, IElement element, String? pseudo = null)
+        {
+            var device = window.GetRenderDevice();
+            var shadowRoot = element.GetRoot() as IShadowRoot;
+            var styles = shadowRoot is not null ? shadowRoot.GetStyleCollection(device) : ComputedStyleCollections.Get(window.Document, window.GetStyleCollection(device));
+
+            if (styles is not StyleCollection { HasConditions: true } && element.ShadowRoot is null)
+            {
+                return null;
+            }
+            else if (!String.IsNullOrEmpty(pseudo) && element.Pseudo(pseudo!.TrimStart(':')) is { } pseudoElement)
+            {
+                return styles.ComputeStartingDeclarations(pseudoElement, window.GetComputedStyle(element));
+            }
+
+            var parent = element.ParentElement ?? (element.Parent as IShadowRoot)?.Host;
+            return styles.ComputeStartingDeclarations(element, parent is not null ? window.GetComputedStyle(parent) : null);
+        }
+
+        /// <summary>
         /// An element of a shadow tree is styled by the sheets of its shadow root and inherits
         /// from the elements of its tree up to the host (CSS Scoping 1, 2.4).
         /// </summary>
@@ -142,15 +170,16 @@ namespace AngleSharp.Dom
             }
 
             var style = window.GetComputedStyle(shadowRoot.Host);
+            var scope = default(ContainerScope);
 
             while (chain.Count > 0)
             {
-                style = styles.ComputeDeclarationsWithParent(chain.Pop(), style);
+                style = styles.ComputeDeclarationsWithParent(chain.Pop(), style, ref scope);
             }
 
             if (!String.IsNullOrEmpty(pseudo) && element.Pseudo(pseudo!.TrimStart(':')) is { } pseudoElement)
             {
-                style = styles.ComputeDeclarationsWithParent(pseudoElement, style);
+                style = styles.ComputeDeclarationsWithParent(pseudoElement, style, ref scope);
             }
 
             return style;

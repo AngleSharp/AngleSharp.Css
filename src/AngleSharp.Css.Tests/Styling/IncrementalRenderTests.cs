@@ -25,6 +25,7 @@ namespace AngleSharp.Css.Tests.Styling
             .s + .t { padding-top: 2px } .s ~ div .u { border-top: 1px solid blue }
             .x:not(.y) { font-weight: 700 } :is(.p .q) { text-decoration: underline }
             .n { .m { color: green } & > .k { color: purple } }
+            .ng { @layer z { > .gk { color: gray } } @scope (& > .sc) { span { color: pink } } u { color: aqua } }
             .h:has(.hh) { background-color: yellow } [data-x] span { letter-spacing: 1px }
             #idd .c2 { word-spacing: 2px } li:first-child { font-style: italic } li + li { margin-top: 1px }
             p:empty { display: none } .w { width: inherit } input:checked + label { color: orange }
@@ -33,7 +34,9 @@ namespace AngleSharp.Css.Tests.Styling
             .pc:hover { color: navy } .fc:first-child { color: maroon }
             .root { padding-left: var(--z, 1px) } .hidden { display: none }
             #pop:popover-open + span { color: coral } dialog:modal ~ span { color: gold }
-            .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }";
+            .fw:focus-within > span { color: tan } a:focus + span { color: plum } :link > b { color: lime }
+            .cq { container-type: inline-size; width: 400px } @container (width > 300px) { .ci { color: teal } }
+            .ci { @container style(--mode: on) { margin-left: 5px } } .cl { color: red; b { color: blue } color: tomato }";
 
         private const String Body = @"
             <div id=root class=root>
@@ -41,6 +44,7 @@ namespace AngleSharp.Css.Tests.Styling
               <div id=d2 class=s></div><div id=d3 class=t><div><span id=u class=u>u</span></div></div>
               <span id=x class=x>x</span>
               <div id=n class=n><div id=m class=m><span class=k id=k>k</span></div><span class=k id=k2>k2</span></div>
+              <div id=ng class=ng><span class=gk id=gk>g</span><div class=sc id=sc><span id=scs>s</span></div><i><u id=gu>u</u></i></div>
               <div id=h class=h><span id=hh>hh</span></div>
               <div id=dx><span id=sx>sx</span></div>
               <div id=ic><span class=c2 id=c2>c2</span></div>
@@ -56,6 +60,7 @@ namespace AngleSharp.Css.Tests.Styling
               <dialog id=dlg>d</dialog><span id=afterdlg>a</span>
               <div class=fw><a id=fa href='#f'>f</a><span id=afterfa>a</span></div>
               <a id=ln><b id=lnb>b</b></a>
+              <div id=cq class=cq><p id=cp><span class=ci id=ci>c</span></p></div><div id=cl>c</div>
             </div>";
 
         private static IEnumerable<TestCaseData> Changes()
@@ -71,7 +76,15 @@ namespace AngleSharp.Css.Tests.Styling
             yield return Change("class in :not()", d => E(d, "x").ClassList.Add("y"));
             yield return Change("class in :is()", d => E(d, "d1").ClassList.Add("p"));
             yield return Change("class of a nesting rule", d => E(d, "n").ClassList.Remove("n"));
+            yield return Change("class of a rule with group rules", d => E(d, "ng").ClassList.Remove("ng"));
+            yield return Change("class of a rule in a nested layer", d => E(d, "gk").ClassList.Remove("gk"));
+            yield return Change("class of a nested scope", d => E(d, "sc").ClassList.Remove("sc"));
             yield return Change("class of a nested rule", d => E(d, "m").ClassList.Remove("m"));
+            yield return Change("size of a container", d => E(d, "cq").GetStyle().SetProperty("width", "200px"));
+            yield return Change("type of a container", d => E(d, "cq").ClassList.Remove("cq"));
+            yield return Change("custom property of a style query", d => E(d, "cq").GetStyle().SetProperty("--mode", "on"));
+            yield return Change("condition of a container rule", d => Sheet0(d).Rules.OfType<ICssContainerRule>().First().ConditionText = "(width > 500px)");
+            yield return Change("class of a rule with declarations after a nested one", d => E(d, "cl").ClassList.Add("cl"));
             yield return Change("class in :has()", d => E(d, "hh").ClassList.Add("hh"));
             yield return Change("attribute of an ancestor", d => E(d, "dx").SetAttribute("data-x", "1"));
             yield return Change("id of an ancestor", d => E(d, "ic").Id = "idd", repeatable: false);

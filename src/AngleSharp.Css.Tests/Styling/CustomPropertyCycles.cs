@@ -330,7 +330,7 @@ namespace AngleSharp.Css.Tests.Styling
         public void SubstitutionLimitIncludesTheBoundary()
         {
             var variable = new CssVariableValue("var(--a)");
-            var maximum = new String('x', CssVariableValue.MaxSubstitutionLength);
+            var maximum = new String('x', CssSubstitutionBudget.MaxLength);
             Assert.AreEqual(maximum, variable.Substitute(_ => new CssAnyValue(maximum)));
             Assert.IsNull(variable.Substitute(_ => new CssAnyValue(maximum + "x")));
         }

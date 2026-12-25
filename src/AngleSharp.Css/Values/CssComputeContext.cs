@@ -3,14 +3,18 @@ namespace AngleSharp.Css.Values
     using AngleSharp.Css.Dom;
     using System;
     using System.Linq;
+    using AngleSharp.Text;
 
-    sealed class CssComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IFontComputeContext
+    sealed class CssComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IFontComputeContext, ISubstitutingComputeContext
     {
         private readonly IRenderDevice _device;
         private readonly IBrowsingContext? _context;
         private readonly CssCustomPropertyResolver _variables;
         private readonly ICssProperties? _parent;
         private Double? _fontSize;
+        // the font size may resolve a custom property differently (see ResolveForFontSize)
+        private CssSubstitutionBudget? _budget;
+        private CssSubstitutionBudget? _fontSizeBudget;
 
         public CssComputeContext(IRenderDevice device, IBrowsingContext? context, ICssProperties properties, ICssProperties? parent = null, CssPropertyRegistry? registry = null)
         {
@@ -45,6 +49,19 @@ namespace AngleSharp.Css.Values
         /// CssCustomPropertyResolver.ResolveForFontSize.
         /// </summary>
         internal ICssValue? ResolveForFontSize(String name) => _variables?.ResolveForFontSize(name);
+
+        public String? Substitute(CssVariableValue value, String propertyName)
+        {
+            // while the resolver is created nothing is known yet, which must not be remembered
+            if (_variables is null)
+            {
+                return value.Substitute(Resolve);
+            }
+
+            return propertyName.Is(PropertyNames.FontSize) ?
+                (_fontSizeBudget ??= new CssSubstitutionBudget()).Substitute(value, ResolveForFontSize) :
+                (_budget ??= new CssSubstitutionBudget()).Substitute(value, Resolve);
+        }
 
         public ICssValue? InheritedValue(String name) => _parent is CssStyleDeclaration parent
             ? parent.GetDeclaration(name)?.RawValue

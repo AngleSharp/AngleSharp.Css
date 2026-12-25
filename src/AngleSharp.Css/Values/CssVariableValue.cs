@@ -12,13 +12,6 @@ namespace AngleSharp.Css.Values
     // substitution off the CLR stack. Strings, URLs and comments are opaque.
     sealed class CssVariableValue
     {
-        // Bound expansion of small, exponentially growing variable definitions.
-        internal const Int32 MaxSubstitutionLength = 1024 * 1024;
-
-        // The same for all custom properties of an element together, as each of them may refer to
-        // the same long one.
-        internal const Int32 MaxTotalSubstitutionLength = 4 * MaxSubstitutionLength;
-
         private readonly List<CssToken> _tokens = new();
         private readonly Dictionary<Int32, Reference> _references = new();
 
@@ -116,12 +109,12 @@ namespace AngleSharp.Css.Values
             }
         }
 
-        public String? Substitute(Func<String, ICssValue?> resolve) => Substitute(resolve, MaxSubstitutionLength);
+        public String? Substitute(Func<String, ICssValue?> resolve) => Substitute(resolve, new CssSubstitutionBudget());
 
         /// <summary>
-        /// Substitutes the references, which fails if the result is longer than the given length.
+        /// Substitutes the references, which fails if the result is longer than the budget allows.
         /// </summary>
-        public String? Substitute(Func<String, ICssValue?> resolve, Int32 maxLength)
+        public String? Substitute(Func<String, ICssValue?> resolve, CssSubstitutionBudget budget)
         {
             if (!IsValid)
             {
@@ -139,7 +132,8 @@ namespace AngleSharp.Css.Values
             result.Clear();
             Stack<Int32>? fallbacks = null;
             var cursor = 0;
-            var text = Substitute(resolve, maxLength, result, ref fallbacks, ref cursor);
+            var text = Substitute(resolve, budget, result, ref fallbacks, ref cursor);
+            budget.Spend(Math.Max(result.Length, text?.Length ?? 0));
             t_builder = result.Capacity <= MaxPooledCapacity ? result : null;
             return text;
         }
@@ -150,8 +144,10 @@ namespace AngleSharp.Css.Values
 
         private const Int32 MaxPooledCapacity = 4096;
 
-        private String? Substitute(Func<String, ICssValue?> resolve, Int32 maxLength, StringBuilder result, ref Stack<Int32>? fallbacks, ref Int32 cursor)
+        private String? Substitute(Func<String, ICssValue?> resolve, CssSubstitutionBudget budget, StringBuilder result, ref Stack<Int32>? fallbacks, ref Int32 cursor)
         {
+            var maxLength = budget.Limit;
+
             for (var i = 0; i < _tokens.Count; i++)
             {
                 if (fallbacks is { Count: > 0 } && fallbacks.Peek() == i)
@@ -175,7 +171,13 @@ namespace AngleSharp.Css.Values
 
                     if (value is not null)
                     {
-                        var text = value.CssText;
+                        var text = budget.GetText(reference.Name, value);
+
+                        // just the reference, e.g. `color: var(--text)`: there is nothing to copy
+                        if (i == 0 && Offset(i) == 0 && EndOffset(reference.End) == Text.Length)
+                        {
+                            return text.Length <= maxLength ? text.Trim() : null;
+                        }
 
                         if (!Separate(result, maxLength, text.Length > 0 ? text[0] : Symbols.EndOfFile) || text.Length > maxLength - result.Length)
                         {

@@ -254,7 +254,7 @@ namespace AngleSharp.Css.Parser
             return null;
         }
 
-        private static CssMedium ParseMediaFeature(this StringSource source)
+        internal static CssMedium ParseMediaFeature(this StringSource source)
         {
             // Syntax:
             // <media-feature> = ( [ <mf-plain> | <mf-boolean> | <mf-range> ] )

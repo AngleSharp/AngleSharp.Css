@@ -164,8 +164,8 @@ namespace AngleSharp.Css.Tests.Parsing
             var options = new CssParserOptions { MaxNestingDepth = 1 };
             var sheet = ParseStyleSheet("a { & b { & c { color: red } color: green } color: blue }", options);
             var a = (ICssStyleRule)sheet.Rules[0];
-            Assert.AreEqual("blue", a.Style.GetPropertyValue("color").Replace("rgba(0, 0, 255, 1)", "blue"));
-            Assert.AreEqual(1, a.Rules.Length);
+            Assert.AreEqual(2, a.Rules.Length);
+            Assert.AreEqual("rgba(0, 0, 255, 1)", ((ICssStyleRule)a.Rules[1]).Style.GetPropertyValue("color"));
             var b = (ICssStyleRule)a.Rules[0];
             Assert.AreEqual("rgba(0, 128, 0, 1)", b.Style.GetPropertyValue("color"));
             Assert.AreEqual(0, b.Rules.Length);

@@ -54,7 +54,14 @@ namespace AngleSharp.Css.Dom
             var rule = Parser.ParseRule(Owner, ruleText);
             _rules.Insert(index, rule);
             rule.SetParent(this);
-            return index;    
+
+            if (rule is CssStyleRule { Selector: not null } style && (style.GetNestingParent() is not null || style.GetScopeRule() is not null))
+            {
+                // now that the parent is known, e.g. for a rule starting with a combinator
+                style.SelectorText = style.SelectorText;
+            }
+
+            return index;
         }
 
         public void RemoveAt(Int32 index)
@@ -79,6 +86,11 @@ namespace AngleSharp.Css.Dom
         }
 
         protected IEnumerable<IStyleFormattable> GetFormattableRules() => _rules.GetFormattables();
+
+        /// <summary>
+        /// Serializes the rules, and the declarations directly in the group rule.
+        /// </summary>
+        protected String ToCssBlock(IStyleFormatter formatter) => NestedBlock.ToCss(formatter, null, GetFormattableRules());
 
         #endregion
     }

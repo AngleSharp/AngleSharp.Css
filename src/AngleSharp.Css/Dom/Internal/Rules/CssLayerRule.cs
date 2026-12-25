@@ -16,7 +16,17 @@ namespace AngleSharp.Css.Dom
         {
         }
 
-        public String Name { get; set; }
+        private String _name;
+
+        public String Name
+        {
+            get => _name;
+            set
+            {
+                CssStyleVersion.Advance(this);
+                _name = value;
+            }
+        }
 
         public Boolean IsStatement { get; set; }
 
@@ -36,7 +46,7 @@ namespace AngleSharp.Css.Dom
                 return;
             }
 
-            var rules = formatter.BlockRules(GetFormattableRules());
+            var rules = ToCssBlock(formatter);
             writer.Write(formatter.Rule(RuleNames.Layer, Name, rules));
         }
     }

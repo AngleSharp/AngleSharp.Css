@@ -93,6 +93,42 @@ namespace AngleSharp.Css.Dom
 
         #endregion
 
+        #region Nesting
+
+        /// <summary>
+        /// Gets the closest style rule this rule is nested in, which its selector is relative to.
+        /// Group rules in between do not matter, except for @scope, whose rules are relative to
+        /// the scope.
+        /// </summary>
+        internal CssStyleRule GetNestingParent()
+        {
+            var parent = Parent;
+
+            while (parent is CssGroupingRule and not CssScopeRule)
+            {
+                parent = parent.Parent;
+            }
+
+            return parent as CssStyleRule;
+        }
+
+        /// <summary>
+        /// Gets the closest @scope rule this rule is in.
+        /// </summary>
+        internal CssScopeRule GetScopeRule()
+        {
+            var parent = Parent;
+
+            while (parent is not null and not CssScopeRule)
+            {
+                parent = parent.Parent;
+            }
+
+            return parent as CssScopeRule;
+        }
+
+        #endregion
+
         #region Helpers
 
         protected abstract void ReplaceWith(ICssRule rule);

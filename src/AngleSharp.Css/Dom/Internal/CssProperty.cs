@@ -237,7 +237,7 @@ namespace AngleSharp.Css.Dom
             var computedValue = _name.StartsWith("--", StringComparison.Ordinal) ?
                 context.Resolve(_name) ?? CssInvalidValue.Instance :
                 _value is CssChildValue child ? child.Compute(propertyContext, _name) :
-                _value is CssReferenceValue reference ? reference.ComputeSubstituted(propertyContext) : _value?.Compute(propertyContext);
+                _value is CssReferenceValue reference ? reference.ComputeSubstituted(propertyContext, _name) : _value?.Compute(propertyContext);
             var result = computedValue != _value ? new CssProperty(_name, _converter, _flags, computedValue, _important) : this;
 
             if (propertyContext.IsRemembered && context is CssComputeContext && _value is not CssChildValue && _value is not CssReferenceValue && !_name.StartsWith("--", StringComparison.Ordinal))
@@ -326,7 +326,7 @@ namespace AngleSharp.Css.Dom
 
         #region Compute Context
 
-        sealed class PropertyComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IRelativeComputeContext
+        sealed class PropertyComputeContext : ICssComputeContext, ILocalComputeContext, IInheritingComputeContext, IRelativeComputeContext, ISubstitutingComputeContext
         {
             private readonly ICssComputeContext _parent;
             private readonly IValueConverter _converter;
@@ -387,6 +387,14 @@ namespace AngleSharp.Css.Dom
             {
                 Reads |= ReadInputs.Other;
                 return _parent is CssComputeContext context && _name.Is(PropertyNames.FontSize) ? context.ResolveForFontSize(name) : _parent.Resolve(name);
+            }
+
+            public String Substitute(CssVariableValue value, String propertyName)
+            {
+                Reads |= ReadInputs.Other;
+                return _parent is ISubstitutingComputeContext context ?
+                    context.Substitute(value, propertyName) :
+                    value.Substitute(Resolve);
             }
 
             public ICssValue InheritedValue(String name)

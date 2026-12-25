@@ -3,7 +3,6 @@
 namespace AngleSharp.Css.Dom
 {
     using AngleSharp.Css;
-    using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using AngleSharp.Text;
     using System;
@@ -60,20 +59,26 @@ namespace AngleSharp.Css.Dom
         public String SelectorText
         {
             get => _selector?.Text;
-            set => ChangeSelector(ParseSelector(value));
-        }
+            set
+            {
+                var parent = GetNestingParent();
+                var isRelative = parent is not null || Parent is CssGroupingRule && GetScopeRule() is not null;
+                _nested = false;
 
-        /// <summary>
-        /// Sets the selector of a nested rule. The parser of the context keeps the selectors it
-        /// parsed by their text, but an &amp; refers to the parent of this very rule.
-        /// </summary>
-        internal void SetNestedSelectorText(String selectorText)
-        {
-            var context = Owner.Context;
-            var creator = selectorText.IndexOf(Symbols.Ampersand) >= 0 ?
-                context.OriginalServices.OfType<Func<IBrowsingContext, ICssSelectorParser>>().LastOrDefault() :
-                null;
-            ChangeSelector(creator is not null ? creator.Invoke(context).ParseSelector(selectorText) : ParseSelector(selectorText));
+                if (value is not null && NestingSelector.IsNeeded(value, isRelative))
+                {
+                    ChangeSelector(NestingSelector.Parse(Owner.Context, value, isRelative, () =>
+                    {
+                        // the selector tells itself where the parent is
+                        _nested = true;
+                        return new NestingSelector(this);
+                    }));
+                }
+                else
+                {
+                    ChangeSelector(ParseSelector(value));
+                }
+            }
         }
 
         ICssStyleDeclaration ICssStyleRule.Style => _style;
@@ -112,20 +117,48 @@ namespace AngleSharp.Css.Dom
         protected override void ReplaceWith(ICssRule rule)
         {
             var newRule = (ICssStyleRule)rule;
-            ChangeSelector(newRule.Selector);
+
+            if (newRule.Selector is null or InvalidSelector)
+            {
+                ChangeSelector(newRule.Selector);
+            }
+            else
+            {
+                // parsed again, as it may refer to the parent of this rule
+                SelectorText = newRule.SelectorText;
+            }
+
             _style.SetDeclarations(newRule.Style);
+            _rules.Clear();
+
+            foreach (var nested in newRule.Rules)
+            {
+                Add(nested);
+            }
         }
 
-        public Boolean TryMatch(IElement element, IElement? scope, out Priority specificity)
+        public Boolean TryMatch(IElement element, IElement? scope, out Priority specificity) =>
+            TryMatch(element, scope, false, out specificity);
+
+        private Boolean TryMatch(IElement element, IElement? scope, Boolean isReference, out Priority specificity)
         {
             specificity = Priority.Zero;
+            var parent = GetNestingParent();
+
+            if (parent is not null && _selector is NestedDeclarationsSelector)
+            {
+                // just as if they were declarations of the parent
+                return parent.TryMatch(element, scope, isReference, out specificity);
+            }
+
             scope ??= element?.Owner!.DocumentElement;
             // A pseudo-element only gets the rules whose selector targets a pseudo-element;
-            // a rule matching the host itself must not apply to its pseudo-elements.
-            var isPseudo = element is IPseudoElement;
+            // a rule matching the host itself must not apply to its pseudo-elements. But in
+            // &::before the & is the host.
+            var isPseudo = element is IPseudoElement && !isReference;
 
             // a rule in @scope applies to the elements in a scope, which is what :scope means
-            if (Parent is CssScopeRule scopeRule)
+            if (Parent is not null && GetScopeRule() is { } scopeRule)
             {
                 var subject = element is PseudoElement pseudo ? pseudo.Host : element;
 
@@ -137,7 +170,7 @@ namespace AngleSharp.Css.Dom
                 scope = root;
             }
 
-            if (!_nested && Parent is CssStyleRule parent)
+            if (!_nested && parent is not null)
             {
                 using (NestedMatches.Begin())
                 {
@@ -157,8 +190,10 @@ namespace AngleSharp.Css.Dom
                             return false;
                         }
                     }
-                    while (!parent.TryMatchAsParent(pe, scope, out specificity));
+                    while (!parent.TryMatchReference(pe, scope, out _));
                 }
+
+                specificity = parent.ReferenceSpecificity;
             }
 
             if (_selectorList is not null)
@@ -190,15 +225,58 @@ namespace AngleSharp.Css.Dom
             return false;
         }
 
-        private Boolean TryMatchAsParent(IElement element, IElement? scope, out Priority specificity)
+        /// <summary>
+        /// Gets the specificity of a reference to this rule, which is (as for :is()) the one of
+        /// the most specific selector of a list, no matter which one matches.
+        /// </summary>
+        internal Priority ReferenceSpecificity
         {
-            if (!NestedMatches.TryGet(this, element, scope, out var matches, out specificity))
+            get
             {
-                matches = TryMatch(element, scope, out specificity);
-                NestedMatches.Set(this, element, scope, matches, specificity);
+                var specificity = Priority.Zero;
+                var rule = this;
+
+                while (rule is not null)
+                {
+                    if (rule._selector is not NestedDeclarationsSelector)
+                    {
+                        specificity += rule._selectorList is { Length: > 0 } list ? list[0].Specificity : rule._selector?.Specificity ?? Priority.Zero;
+
+                        if (rule._nested)
+                        {
+                            break;
+                        }
+                    }
+
+                    rule = rule.GetNestingParent();
+                }
+
+                return specificity;
+            }
+        }
+
+        /// <summary>
+        /// Matches the rule as the parent of a nested rule, i.e., what an &amp; in the nested
+        /// rule stands for.
+        /// </summary>
+        internal Boolean TryMatchReference(IElement element, IElement? scope, out Priority specificity)
+        {
+            if (GetNestingParent() is null && GetScopeRule() is null)
+            {
+                // asks no other rule, i.e., there is nothing to save
+                return TryMatch(element, scope, true, out specificity);
             }
 
-            return matches;
+            using (NestedMatches.Begin())
+            {
+                if (!NestedMatches.TryGet(this, element, scope, out var matches, out specificity))
+                {
+                    matches = TryMatch(element, scope, true, out specificity);
+                    NestedMatches.Set(this, element, scope, matches, specificity);
+                }
+
+                return matches;
+            }
         }
 
         /// <summary>
@@ -209,7 +287,7 @@ namespace AngleSharp.Css.Dom
         {
             specificity = Priority.Zero;
 
-            if (_nested || Parent is CssStyleRule)
+            if (_nested || GetNestingParent() is not null)
             {
                 return false;
             }
@@ -230,8 +308,14 @@ namespace AngleSharp.Css.Dom
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)
         {
-            var block = _style.ToCssBlock(formatter);
-            writer.Write(formatter.Rule(SelectorText, null, block));
+            if (_selector is NestedDeclarationsSelector)
+            {
+                // there is no selector, just declarations
+                _style.ToCss(writer, formatter);
+                return;
+            }
+
+            writer.Write(formatter.Rule(SelectorText, null, NestedBlock.ToCss(formatter, _style, _rules.GetFormattables())));
         }
 
         #endregion

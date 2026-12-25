@@ -282,10 +282,10 @@ namespace AngleSharp.Css.Dom
                     return;
                 }
 
-                // the root of a scope depends on the elements around
+                // the root of a scope, or a container, depends on the elements around
                 for (var outer = rule.Parent; outer is not null; outer = outer.Parent)
                 {
-                    if (outer is ICssScopeRule)
+                    if (outer is ICssScopeRule or ICssContainerRule)
                     {
                         IsVolatile = true;
                         break;
@@ -297,7 +297,7 @@ namespace AngleSharp.Css.Dom
                     Add(selector, position, depth);
                 }
 
-                if (rule.Parent is CssStyleRule parent && rule is CssStyleRule { IsNested: false })
+                if (rule is CssStyleRule { IsNested: false } style && style.GetNestingParent() is { } parent)
                 {
                     AddRule(parent, Compose(position, KeyPositions.Ancestor), depth + 1);
                 }
@@ -340,12 +340,20 @@ namespace AngleSharp.Css.Dom
 
                 switch (selector)
                 {
-                    case ReferencedNestedSelector reference:
-                        // & is the selector of the rule it is nested in, at the same element
-                        Add(reference.Referenced, position, depth + 1);
+                    case NestingSelector reference:
+                        // & is the rule it is nested in, at the same element (or the root)
+                        if (reference.Rule is { } referenced)
+                        {
+                            AddRule(referenced, position, depth + 1);
+                        }
+
                         break;
                     case NestedDeclarationsSelector declarations:
-                        AddRule(declarations.Rule, position, depth + 1);
+                        if (declarations.Rule is { } outerRule)
+                        {
+                            AddRule(outerRule, position, depth + 1);
+                        }
+
                         break;
                     default:
                         selector.Accept(new Visitor(this, position, depth));
@@ -464,6 +472,14 @@ namespace AngleSharp.Css.Dom
                 else if (open > 0 && name[name.Length - 1] == ')' && MatchingFunctions.Any(m => m.Isi(baseName)))
                 {
                     var arguments = name.Substring(open + 1, name.Length - open - 2);
+
+                    if (arguments.IndexOf(Symbols.Ampersand) >= 0)
+                    {
+                        // the text does not tell what the & is
+                        _analysis.IsVolatile = true;
+                        return;
+                    }
+
                     var selector = _analysis.Parser?.ParseSelector(arguments);
 
                     if (selector is null)

@@ -18,6 +18,7 @@ namespace AngleSharp.Css.Dom
 
         private String _containerName;
         private String _containerQuery;
+        private ContainerCondition _condition;
 
         #endregion
 
@@ -55,6 +56,11 @@ namespace AngleSharp.Css.Dom
 
         public String ContainerQuery => _containerQuery ?? String.Empty;
 
+        /// <summary>
+        /// Gets the parsed query, or null if there is none or it is invalid.
+        /// </summary>
+        internal ContainerCondition Condition => _condition;
+
         #endregion
 
         #region Methods
@@ -74,20 +80,22 @@ namespace AngleSharp.Css.Dom
 
             _containerName = name;
             _containerQuery = query;
+            _condition = ContainerConditionParser.Parse(query);
             return true;
         }
 
         protected override void ReplaceWith(ICssRule rule)
         {
             base.ReplaceWith(rule);
-            var newRule = (ICssContainerRule)rule;
-            _containerName = newRule.ContainerName;
-            _containerQuery = newRule.ContainerQuery;
+            var newRule = (CssContainerRule)rule;
+            _containerName = newRule._containerName;
+            _containerQuery = newRule._containerQuery;
+            _condition = newRule._condition;
         }
 
         public override void ToCss(TextWriter writer, IStyleFormatter formatter)
         {
-            var rules = formatter.BlockRules(GetFormattableRules());
+            var rules = ToCssBlock(formatter);
             writer.Write(formatter.Rule(RuleNames.Container, ConditionText, rules));
         }
 
@@ -105,16 +113,14 @@ namespace AngleSharp.Css.Dom
             var source = new StringSource(text);
             var candidateName = source.ParseCustomIdent();
 
-            if (candidateName is not null)
+            // a function, e.g. style(--x), or a keyword starts the query
+            if (candidateName is not null && source.Current != Symbols.RoundBracketOpen && !candidateName.Isi(CssKeywords.None) &&
+                !candidateName.Isi(CssKeywords.Not) && !candidateName.Isi(CssKeywords.And) && !candidateName.Isi(CssKeywords.Or))
             {
                 source.SkipSpacesAndComments();
-
-                if (!source.IsDone && !candidateName.Isi(CssKeywords.None))
-                {
-                    name = candidateName;
-                    query = text.Substring(source.Index).Trim();
-                    return query.Length > 0;
-                }
+                name = candidateName;
+                query = text.Substring(source.Index).Trim();
+                return true;
             }
 
             query = text;

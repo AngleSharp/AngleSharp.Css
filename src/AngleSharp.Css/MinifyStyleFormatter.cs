@@ -155,7 +155,7 @@ namespace AngleSharp.Css
                         }
                         break;
                     case CssRuleType.Style:
-                        if (((ICssStyleRule)rule).Style.Any())
+                        if (((ICssStyleRule)rule).Style.Any() || IsNotEmpty(((ICssStyleRule)rule).Rules))
                         {
                             return true;
                         }

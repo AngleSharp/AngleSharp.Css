@@ -18,8 +18,10 @@ namespace AngleSharp.Css.Dom
         private readonly IDocument? _document;
         private List<ICssStyleRule>? _rules;
         private List<Int32>? _layerRanks;
+        private Dictionary<Int32, RuleCondition>? _conditions;
         private StyleRuleIndex? _index;
         private List<StyleCollectionExtensions.RuleMatch>? _matches;
+        private Dictionary<ICssLayerRule, Layer>? _nestedLayers;
         private Int32 _defaultRuleCount;
         private CssPropertyRegistry? _registry;
         private List<Object>? _signature;
@@ -71,7 +73,13 @@ namespace AngleSharp.Css.Dom
 
         #region Methods
 
-        public IEnumerator<ICssStyleRule> GetEnumerator() => GetRules().GetEnumerator();
+        /// <summary>
+        /// Gets the rules that apply independent of the element, i.e., without the ones
+        /// in @container and @starting-style.
+        /// </summary>
+        public IEnumerator<ICssStyleRule> GetEnumerator() => (HasConditions ?
+            GetRules().Where((_, index) => GetCondition(index) is null) :
+            GetRules()).GetEnumerator();
 
         /// <summary>
         /// Gets the flattened list of style rules that apply to the current
@@ -82,6 +90,29 @@ namespace AngleSharp.Css.Dom
         /// element, and for every one of its ancestors.
         /// </summary>
         internal List<ICssStyleRule> GetRules() => _rules ??= CollectRules();
+
+        /// <summary>
+        /// Gets if there are rules in @container or @starting-style, also nested in style rules.
+        /// </summary>
+        internal Boolean HasConditions
+        {
+            get
+            {
+                GetRules();
+                return _hasConditions;
+            }
+        }
+
+        private Boolean _hasConditions;
+
+        /// <summary>
+        /// Gets the condition of the rule at the given index of GetRules, if any.
+        /// </summary>
+        internal RuleCondition? GetCondition(Int32 index)
+        {
+            GetRules();
+            return _conditions is not null && _conditions.TryGetValue(index, out var condition) ? condition : null;
+        }
 
         /// <summary>
         /// Gets the index of the rules from GetRules, which narrows down the
@@ -116,6 +147,15 @@ namespace AngleSharp.Css.Dom
         {
             GetRules();
             return _layerRanks![index];
+        }
+
+        /// <summary>
+        /// Gets the rank of the cascade layer of a @layer rule nested in a style rule.
+        /// </summary>
+        internal Int32? GetNestedLayerRank(ICssLayerRule rule)
+        {
+            GetRules();
+            return _nestedLayers is not null && _nestedLayers.TryGetValue(rule, out var layer) ? layer.Rank : null;
         }
 
         /// <summary>
@@ -228,7 +268,7 @@ namespace AngleSharp.Css.Dom
                 if (!sheet.IsDisabled && sheet.Media.Validate(_device))
                 {
                     _signature!.Add(sheet);
-                    AddRules(rules, layers, sheet.Rules, root);
+                    AddRules(rules, layers, sheet.Rules, root, null);
                 }
             }
 
@@ -282,7 +322,7 @@ namespace AngleSharp.Css.Dom
         {
             foreach (var rule in rules)
             {
-                if (rule is ICssLayerRule || (rule is ICssGroupingRule group && HasLayers(group.Rules)))
+                if (rule is ICssLayerRule || (rule is ICssGroupingRule group && HasLayers(group.Rules)) || (rule is ICssStyleRule { Rules: { Length: > 0 } nested } && HasLayers(nested)))
                 {
                     return true;
                 }
@@ -291,7 +331,7 @@ namespace AngleSharp.Css.Dom
             return false;
         }
 
-        private void AddRules(List<ICssStyleRule> rules, List<Layer> layers, ICssRuleList list, Layer layer)
+        private void AddRules(List<ICssStyleRule> rules, List<Layer> layers, ICssRuleList list, Layer layer, RuleCondition? condition)
         {
             foreach (var rule in list)
             {
@@ -302,8 +342,20 @@ namespace AngleSharp.Css.Dom
                     case ICssStyleRule style:
                         // a rule given another selector text gets another selector
                         _signature.Add(style.Selector);
+
+                        if (condition is not null)
+                        {
+                            (_conditions ??= new Dictionary<Int32, RuleCondition>())[rules.Count] = condition;
+                        }
+
                         rules.Add(style);
                         layers.Add(layer);
+
+                        if (style.Rules.Length > 0)
+                        {
+                            AddNestedLayers(style.Rules, layer);
+                        }
+
                         break;
                     case CssPropertyRule property:
                         var registration = property.CreateRegistration();
@@ -316,15 +368,15 @@ namespace AngleSharp.Css.Dom
                         break;
                     case ICssMediaRule media when media.IsValid(_device):
                         _signature.Add(media.Rules);
-                        AddRules(rules, layers, media.Rules, layer);
+                        AddRules(rules, layers, media.Rules, layer, condition);
                         break;
                     case ICssSupportsRule supports when supports.IsValid(_device):
                         _signature.Add(supports.Rules);
-                        AddRules(rules, layers, supports.Rules, layer);
+                        AddRules(rules, layers, supports.Rules, layer, condition);
                         break;
                     case ICssScopeRule scope:
                         _signature.Add(scope.Rules);
-                        AddRules(rules, layers, scope.Rules, layer);
+                        AddRules(rules, layers, scope.Rules, layer, condition);
                         break;
                     case ICssLayerRule { IsStatement: true } statement:
                         // only declares the order of the layers, e.g. @layer reset, base;
@@ -335,11 +387,55 @@ namespace AngleSharp.Css.Dom
 
                         break;
                     case ICssLayerRule block:
-                        AddRules(rules, layers, block.Rules, String.IsNullOrWhiteSpace(block.Name) ? layer.AddAnonymous() : layer.Resolve(block.Name));
+                        AddRules(rules, layers, block.Rules, GetLayer(block, layer), condition);
+                        break;
+                    case ICssContainerRule or ICssStartingStyleRule:
+                        // these depend on the element, but a layer or a registration does not
+                        var group = (ICssGroupingRule)rule;
+                        _hasConditions = true;
+                        _signature.Add(group.Rules);
+                        AddRules(rules, layers, group.Rules, layer, new RuleCondition(group, condition));
                         break;
                 }
             }
         }
+
+        /// <summary>
+        /// Finds the layers nested in a style rule, which take part in the order of the layers.
+        /// </summary>
+        private void AddNestedLayers(ICssRuleList list, Layer layer)
+        {
+            foreach (var rule in list)
+            {
+                switch (rule)
+                {
+                    case ICssStyleRule style:
+                        AddNestedLayers(style.Rules, layer);
+                        break;
+                    case ICssMediaRule media when media.IsValid(_device):
+                        AddNestedLayers(media.Rules, layer);
+                        break;
+                    case ICssSupportsRule supports when supports.IsValid(_device):
+                        AddNestedLayers(supports.Rules, layer);
+                        break;
+                    case ICssScopeRule scope:
+                        AddNestedLayers(scope.Rules, layer);
+                        break;
+                    case ICssLayerRule { IsStatement: false } block:
+                        var nested = GetLayer(block, layer);
+                        (_nestedLayers ??= new Dictionary<ICssLayerRule, Layer>())[block] = nested;
+                        AddNestedLayers(block.Rules, nested);
+                        break;
+                    case ICssContainerRule or ICssStartingStyleRule:
+                        _hasConditions = true;
+                        AddNestedLayers(((ICssGroupingRule)rule).Rules, layer);
+                        break;
+                }
+            }
+        }
+
+        private static Layer GetLayer(ICssLayerRule rule, Layer parent) =>
+            String.IsNullOrWhiteSpace(rule.Name) ? parent.AddAnonymous() : parent.Resolve(rule.Name);
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
