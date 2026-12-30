@@ -210,6 +210,12 @@ namespace AngleSharp.Css.Dom
 
             AddRegisteredProperties(declarations, style, context);
             declarations.InheritFrom(parent);
+
+            if (style is CssStyleDeclaration { FlowRollback: { } rollback } && rollback.GetStyle(new LogicalProperties.Flow(declarations)) is { } actual)
+            {
+                return actual.PrepareComputedDeclarations(parent, context);
+            }
+
             LogicalProperties.Apply(declarations, context);
             return declarations;
         }

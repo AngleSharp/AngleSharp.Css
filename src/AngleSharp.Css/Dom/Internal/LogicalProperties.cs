@@ -106,7 +106,7 @@ namespace AngleSharp.Css.Dom
         /// <summary>
         /// The writing mode and direction the given declarations have.
         /// </summary>
-        public readonly struct Flow
+        public readonly record struct Flow
         {
             private readonly Boolean _isVertical;
             private readonly Boolean _isBlockFromLeft;
@@ -142,7 +142,8 @@ namespace AngleSharp.Css.Dom
                 "block-end" => !_isVertical ? "bottom" : _isBlockFromLeft ? "right" : "left",
                 "inline-start" => _isVertical ? (_isInlineReversed ? "bottom" : "top") : (_isInlineReversed ? "right" : "left"),
                 _ => _isVertical ? (_isInlineReversed ? "top" : "bottom") : (_isInlineReversed ? "left" : "right"),
-            };        }
+            };
+        }
 
         private readonly struct SideMapping
         {

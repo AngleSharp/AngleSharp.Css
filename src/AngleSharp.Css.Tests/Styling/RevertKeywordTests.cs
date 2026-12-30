@@ -124,6 +124,17 @@ namespace AngleSharp.Css.Tests.Styling
             Assert.AreEqual(expected, await GetAsync(css, property, "<p id=t>x</p>"));
         }
 
+        [TestCase("p { margin-inline-start: 5px } p { margin-left: revert }", "margin-right", "5px")]
+        [TestCase("p { margin-left: 5px; margin-inline-start: revert }", "margin-left", "5px")]
+        [TestCase("p { margin-right: 5px; margin-inline-start: revert }", "margin-right", "0px")]
+        [TestCase("@layer a { p { margin-inline-start: 5px } } @layer b { p { margin-right: 3px } } p { margin-left: revert-layer }", "margin-right", "3px")]
+        [TestCase("@layer a { p { margin-right: 5px } } p { margin-inline-start: revert-layer }", "margin-right", "5px")]
+        [TestCase("p { direction: ltr } p { margin-left: 5px; margin-inline-start: revert }", "margin-left", "0px")]
+        public async Task LogicalPropertiesAreRolledBackInTheInheritedDirection(string css, string property, string expected)
+        {
+            Assert.AreEqual(expected, await GetAsync("body { direction: rtl } " + css, property, "<p id=t>x</p>"));
+        }
+
         [TestCase("p { margin: 1px } p { margin: revert }", "margin-top", "16px")]
         [TestCase("p { margin: 1px } p { margin-top: revert }", "margin-left", "1px")]
         [TestCase("@layer a { p { margin: 2px } } p { margin: 1px; margin-left: revert-layer }", "margin-left", "2px")]

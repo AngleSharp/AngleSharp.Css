@@ -296,7 +296,9 @@ namespace AngleSharp.Css
             }
 
             // an important declaration stays, and there is no cascade to roll back for the values
-            style.SetDeclarations(animated.Where(m => m.RawValue is not CssRevertValue));
+            var applied = animated.Where(m => m.RawValue is not CssRevertValue).ToArray();
+            style.SetDeclarations(applied);
+            style.FlowRollback = style.FlowRollback?.Then(m => m.SetDeclarations(applied));
         }
 
         /// <summary>

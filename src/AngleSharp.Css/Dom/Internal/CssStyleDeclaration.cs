@@ -709,6 +709,12 @@ namespace AngleSharp.Css.Dom
         }
 
         /// <summary>
+        /// Gets or sets how to roll back the cascade for another writing mode or direction, if
+        /// this is the explicit style of an element that depends on them.
+        /// </summary>
+        internal FlowRollback FlowRollback { get; set; }
+
+        /// <summary>
         /// Removes the own declarations with exactly the given names.
         /// </summary>
         internal void RemoveDeclarations(HashSet<String> names)

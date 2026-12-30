@@ -17,17 +17,22 @@ namespace AngleSharp.Css.Dom
         private const Int32 HintsRank = -1;
         private const Int32 InlineRank = Int32.MaxValue;
 
-        private readonly List<Step> _steps = new();
+        private readonly List<Step> _steps;
 
         [ThreadStatic]
         private static StyleCascade? _instance;
+
+        private StyleCascade(IEnumerable<Step> steps)
+        {
+            _steps = new List<Step>(steps);
+        }
 
         /// <summary>
         /// Takes the cascade of the thread, which is reused from element to element.
         /// </summary>
         public static StyleCascade Take()
         {
-            var cascade = _instance ?? new StyleCascade();
+            var cascade = _instance ?? new StyleCascade(Array.Empty<Step>());
             _instance = null;
             return cascade;
         }
@@ -60,7 +65,9 @@ namespace AngleSharp.Css.Dom
         /// <summary>
         /// Sets the winning declarations.
         /// </summary>
-        public void Apply(CssStyleDeclaration target, IBrowsingContext context)
+        public void Apply(CssStyleDeclaration target, IBrowsingContext context) => Apply(target, context, null);
+
+        private void Apply(CssStyleDeclaration target, IBrowsingContext context, LogicalProperties.Flow? knownFlow)
         {
             foreach (var step in _steps)
             {
@@ -79,7 +86,7 @@ namespace AngleSharp.Css.Dom
 
             if (rollbacks is not null)
             {
-                RollBack(target, rollbacks, context);
+                RollBack(target, rollbacks, context, knownFlow);
             }
         }
 
@@ -88,18 +95,20 @@ namespace AngleSharp.Css.Dom
         /// the layer that is reverted. These may be keywords as well, so the declarations are
         /// walked once from the last to the first, leaving out what is reverted by then.
         /// </summary>
-        private void RollBack(CssStyleDeclaration target, Dictionary<String, Rollback> rollbacks, IBrowsingContext context)
+        private void RollBack(CssStyleDeclaration target, Dictionary<String, Rollback> rollbacks, IBrowsingContext context, LogicalProperties.Flow? knownFlow)
         {
-            var flow = new LogicalProperties.Flow(target);
+            var flow = knownFlow ?? new LogicalProperties.Flow(target);
+            var hasLogical = false;
             // the later one of a pair wins, which has to be the result, so both are removed
             var removed = new HashSet<String>(StringComparer.Ordinal);
 
-            // a logical property shares the cascade with its physical counterpart, which is only a
-            // guess if the element inherits its writing mode or direction: these are not known here
+            // a logical property shares the cascade with its physical counterpart
             foreach (var declaration in target.Declarations)
             {
                 if (flow.GetPhysicalName(declaration.Name) is { } physical)
                 {
+                    hasLogical = true;
+
                     if (rollbacks.TryGetValue(declaration.Name, out var rollback) || rollbacks.TryGetValue(physical, out rollback))
                     {
                         rollbacks[declaration.Name] = rollback;
@@ -108,6 +117,19 @@ namespace AngleSharp.Css.Dom
                         removed.Add(physical);
                     }
                 }
+            }
+
+            // the writing mode and the direction may be inherited (or change by this), so this is
+            // done again if they turn out to be different (see PrepareComputedDeclarations)
+            if (hasLogical && knownFlow is null)
+            {
+                var steps = _steps.ToArray();
+                target.FlowRollback = new FlowRollback(flow, actual =>
+                {
+                    var style = new CssStyleDeclaration(context);
+                    new StyleCascade(steps).Apply(style, context, actual);
+                    return style;
+                });
             }
 
             var pending = new HashSet<Rollback>(rollbacks.Values);
