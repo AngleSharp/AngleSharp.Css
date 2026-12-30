@@ -76,6 +76,17 @@ namespace AngleSharp.Css.Tests.Parsing
             Assert.AreEqual("auto", style.GetPropertyValue("top"));
         }
 
+        [TestCase("unset")]
+        [TestCase("inherit")]
+        [TestCase("revert")]
+        [TestCase("revert-layer")]
+        public void ManyRulesResettingAllPropertiesAreApplied(String keyword)
+        {
+            var names = String.Concat(Enumerable.Range(0, 5000).Select(i => "x-" + i + ":1;"));
+            var style = ComputedStyle("p{" + names + "width:1px}" + Repeat("@layer{p{all:" + keyword + "}}", 5000) + Repeat("p{all:" + keyword + "}", 5000));
+            Assert.AreNotEqual("1px", style.GetPropertyValue("height"));
+        }
+
         [Test]
         public void ManyRevertedLayersAreRolledBack()
         {

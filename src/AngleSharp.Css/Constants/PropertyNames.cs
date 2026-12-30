@@ -8,6 +8,11 @@ namespace AngleSharp.Css
     public static class PropertyNames
     {
         /// <summary>
+        /// The all declaration.
+        /// </summary>
+        public static readonly String All = "all";
+
+        /// <summary>
         /// The align-content declaration.
         /// </summary>
         public static readonly String AlignContent = "align-content";

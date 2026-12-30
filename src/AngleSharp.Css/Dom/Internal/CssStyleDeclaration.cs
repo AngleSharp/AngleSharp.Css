@@ -2,6 +2,7 @@
 namespace AngleSharp.Css.Dom
 {
     using AngleSharp.Css;
+    using AngleSharp.Css.Declarations;
     using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using AngleSharp.Text;
@@ -32,6 +33,8 @@ namespace AngleSharp.Css.Dom
         // the element of an inline style
         private IElement _host;
         private Boolean _updating;
+        // if there may be an `all`, which the declarations of a computed style never have
+        private Boolean _hasAll;
 
         // The declarations inherited from the parent are not copied, but looked up in
         // a snapshot of the parent until the full list is requested (see Materialize).
@@ -195,7 +198,18 @@ namespace AngleSharp.Css.Dom
                 return related;
             }
 
-            return GetPropertyShorthand(name);
+            return GetPropertyFromAll(name) ?? GetPropertyShorthand(name);
+        }
+
+        /// <summary>
+        /// Gets the property as it is declared by `all`, if it (or a longhand of it) is not
+        /// declared on its own.
+        /// </summary>
+        private ICssProperty GetPropertyFromAll(String name)
+        {
+            var all = _hasAll && AllDeclaration.Covers(name) ? GetDeclaration(AllDeclaration.Name) : null;
+            var info = all is not null ? _context.GetDeclarationInfo(name) : null;
+            return info is not null && info.Flags != PropertyFlags.Unknown && info.Longhands.All(m => GetDeclaration(m) is null) ? new CssProperty(name, info.Converter, info.Flags, all.RawValue, all.IsImportant) : null;
         }
 
         public void SetParent(ICssRule parent) => _parent = parent;
@@ -222,6 +236,7 @@ namespace AngleSharp.Css.Dom
                     if (decl != null)
                     {
                         _declarations.AddRange(decl);
+                        _hasAll = _declarations.Any(m => m.Name.Is(AllDeclaration.Name));
                         RebuildIndex();
 
                         foreach (var property in _declarations)
@@ -241,6 +256,7 @@ namespace AngleSharp.Css.Dom
         {
             Update(String.Empty);
             SetDeclarations(decls);
+            _hasAll = _declarations.Any(m => m.Name.Is(AllDeclaration.Name));
             RaiseChanged();
         }
 
@@ -457,10 +473,10 @@ namespace AngleSharp.Css.Dom
             // only a shorthand can be put together from its longhands
             if (_context.GetDeclarationInfo(name).Longhands.Length == 0)
             {
-                return String.Empty;
+                return GetPropertyFromAll(name)?.Value;
             }
 
-            return GetPropertyShorthand(name)?.Value;
+            return (GetPropertyFromAll(name) ?? GetPropertyShorthand(name))?.Value;
         }
 
         /// <summary>
@@ -1163,6 +1179,10 @@ namespace AngleSharp.Css.Dom
             {
                 SetShorthand(property);
             }
+            else if (property.Name.Is(AllDeclaration.Name))
+            {
+                SetAll(property);
+            }
             else
             {
                 SetLonghand(property);
@@ -1320,6 +1340,25 @@ namespace AngleSharp.Css.Dom
             }
 
             return -1;
+        }
+
+        /// <summary>
+        /// Adds the `all` after the declarations it does not replace, i.e., the ones it does not
+        /// stand for, and the important ones.
+        /// </summary>
+        private void SetAll(ICssProperty property)
+        {
+            if (!property.IsImportant && GetDeclaration(property.Name) is { IsImportant: true })
+            {
+                return;
+            }
+
+            EnsureWritable();
+            Adopt(property);
+            _declarations.RemoveAll(m => AllDeclaration.Covers(m.Name) && (property.IsImportant || !m.IsImportant));
+            _declarations.Add(property);
+            _hasAll = true;
+            RebuildIndex();
         }
 
         private void SetLonghand(ICssProperty property)

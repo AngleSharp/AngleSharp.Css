@@ -61,6 +61,13 @@ namespace AngleSharp.Css
                     flags: RunningDeclaration.Flags)
             },
             {
+                AllDeclaration.Name, new DeclarationInfo(
+                    name: AllDeclaration.Name,
+                    converter: AllDeclaration.Converter,
+                    initialValue: AllDeclaration.InitialValue,
+                    flags: AllDeclaration.Flags)
+            },
+            {
                 StringSetDeclaration.Name, new DeclarationInfo(
                     name: StringSetDeclaration.Name,
                     converter: StringSetDeclaration.Converter,
@@ -3355,6 +3362,11 @@ namespace AngleSharp.Css
                     shorthands: MaskBorderModeDeclaration.Shorthands)
             },
         };
+
+        /// <summary>
+        /// Gets the names of the registered declarations.
+        /// </summary>
+        internal IEnumerable<String> Names => _declarations.Keys;
 
         /// <summary>
         /// Registers a new declaration for the given name. Throws an exception if another

@@ -10,6 +10,22 @@ namespace AngleSharp.Css.Dom
     public static class StyleDeclarationExtensions
     {
         /// <summary>
+        /// Gets the keyword all other properties are reset to.
+        /// </summary>
+        [DomName("all")]
+        [DomAccessor(Accessors.Getter)]
+        public static String GetAll(this ICssStyleDeclaration style) =>
+            style.GetPropertyValue(PropertyNames.All);
+
+        /// <summary>
+        /// Sets the keyword all other properties are reset to.
+        /// </summary>
+        [DomName("all")]
+        [DomAccessor(Accessors.Setter)]
+        public static void SetAll(this ICssStyleDeclaration style, String value) =>
+            style.SetProperty(PropertyNames.All, value);
+
+        /// <summary>
         /// Gets how a flex item's lines align within the flex
         /// container when there is extra space along the axis that is
         /// perpendicular to the axis defined by the flex-direction property.

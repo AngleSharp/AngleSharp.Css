@@ -12,6 +12,7 @@ Released on tbd.
 - Updated `ICssPageRule` to be an `ICssGroupingRule`
 - Added `CssRuleType.Margin`
 - Added support for `revert` and `revert-layer`
+- Added the `all` property
 
 # 1.6.2
 

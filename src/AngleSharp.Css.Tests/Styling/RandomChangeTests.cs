@@ -32,7 +32,7 @@ namespace AngleSharp.Css.Tests.Styling
             "margin: 1em", "margin-inline-start: 3px", "margin-left: 4px", "margin-left: inherit", "padding: 1lh", "padding-left: 1rem", "width: inherit", "width: 50%", "width: 5cqw",
             "cursor: pointer", "cursor: inherit", "letter-spacing: 1em", "letter-spacing: 2px", "word-spacing: 1px", "text-align: center", "text-align: inherit", "visibility: hidden",
             "text-transform: uppercase", "font-style: italic", "line-height: 2", "line-height: 30px", "direction: rtl", "writing-mode: vertical-rl", "--v: 1px", "--v: blue", "--w: var(--v)",
-            "display: none", "display: flex", "float: left", "all: initial", "all: inherit", "color: unset", "color: revert", "display: revert", "margin: revert-layer", "margin-inline-start: revert", "margin-left: revert-layer", "color: revert-layer !important", "--v: revert", "font-size: initial", "content: 'x'", "content: attr(class)", "content: none",
+            "display: none", "display: flex", "float: left", "all: initial", "all: inherit", "all: unset", "all: revert", "all: revert-layer", "color: unset", "color: revert", "display: revert", "margin: revert-layer", "margin-inline-start: revert", "margin-left: revert-layer", "color: revert-layer !important", "--v: revert", "font-size: initial", "content: 'x'", "content: attr(class)", "content: none",
             "container-type: inline-size", "opacity: 0.5", "color: red !important", "margin-left: 1px !important",
         };
 
