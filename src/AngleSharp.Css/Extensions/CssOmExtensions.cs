@@ -129,7 +129,7 @@ namespace AngleSharp.Css.Dom
                 // the info is only needed for a value that may be a keyword
                 var info = default(DeclarationInfo);
                 // `unset` is `inherit` for an inherited property and `initial` otherwise
-                var initialValue = computed.RawValue is CssInitialValue or CssUnsetValue ||
+                var initialValue = computed.RawValue is CssInitialValue or CssUnsetValue or CssRevertValue ||
                     (CssProperty.MaySerializeAsKeyword(computed.RawValue) && (info = factory.Create(property.Name)).Shorthands.Length > 0 && computed.Value.Isi(CssKeywords.Initial));
 
                 if ((computed.RawValue is null || substitutedKeyword || initialValue) && property.RawValue is not null && property is CssProperty cssProperty)

@@ -250,28 +250,21 @@ namespace AngleSharp.Css
             var ctx = element.Owner?.Context ?? throw new InvalidOperationException("The element must be associated with a browsing context.");
             var matches = styles.SortBySpecificity(element, volatileRules, out volatileMatches, conditions);
             var computedStyle = new CssStyleDeclaration(ctx, CountDeclarations(matches));
-            var i = 0;
-
-            for (; i < matches.Count && matches[i].IsDefault; i++)
-            {
-                computedStyle.SetDeclarations(matches[i].Rule.Style);
-            }
-
-            ApplyPresentationalHints(computedStyle, element);
-
-            for (; i < matches.Count; i++)
-            {
-                computedStyle.SetDeclarations(matches[i].Rule.Style);
-            }
-
-            ApplyImportantLayerOrder(computedStyle, matches);
+            var cascade = StyleCascade.Take();
+            var authorRules = AddDefaultRules(cascade, styles, matches);
+            cascade.AddHints(GetPresentationalHints(element));
+            AddRules(cascade, styles, matches, authorRules);
+            AddImportantLayerOrder(cascade, styles, matches);
             ReturnMatches(matches);
-            ApplyPartRules(styles, element, computedStyle);
+            AddPartRules(cascade, styles, element);
 
             if (element is IHtmlElement || element is ISvgElement)
             {
-                computedStyle.SetDeclarations(element.GetStyleIfDeclared());
+                cascade.AddInline(element.GetStyleIfDeclared());
             }
+
+            cascade.Apply(computedStyle, ctx);
+            cascade.Return();
 
             if (conditions is not { IsStarting: true })
             {
@@ -388,35 +381,21 @@ namespace AngleSharp.Css
             }
 
             var ctx = host.Owner?.Context ?? throw new InvalidOperationException("The element must be associated with a browsing context.");
-            var shadowStyle = new CssStyleDeclaration(ctx);
             var computedStyle = new CssStyleDeclaration(ctx);
             var matches = styles.SortBySpecificity(host, null, out _, conditions);
-            var i = 0;
-
-            foreach (var match in shadowMatches)
-            {
-                shadowStyle.SetDeclarations(match.Rule.Style);
-            }
-
-            ApplyImportantLayerOrder(shadowStyle, shadowMatches);
-
-            for (; i < matches.Count && matches[i].IsDefault; i++)
-            {
-                computedStyle.SetDeclarations(matches[i].Rule.Style);
-            }
-
-            ApplyPresentationalHints(computedStyle, host);
-            computedStyle.SetDeclarations(shadowStyle);
-
-            for (; i < matches.Count; i++)
-            {
-                computedStyle.SetDeclarations(matches[i].Rule.Style);
-            }
-
-            ApplyImportantLayerOrder(computedStyle, matches);
+            var cascade = StyleCascade.Take();
+            var authorRules = AddDefaultRules(cascade, styles, matches);
+            cascade.AddHints(GetPresentationalHints(host));
+            AddRules(cascade, shadowStyles, shadowMatches, 0);
+            AddRules(cascade, styles, matches, authorRules);
+            AddImportantLayerOrder(cascade, styles, matches);
             ReturnMatches(matches);
-            computedStyle.SetDeclarations(host.GetStyleIfDeclared());
-            computedStyle.SetDeclarations(shadowStyle.Where(m => m.IsImportant).ToList());
+            cascade.AddInline(host.GetStyleIfDeclared());
+            // the important declarations of the shadow tree win over the ones of the outer tree
+            AddRules(cascade, shadowStyles, shadowMatches, 0, onlyImportant: true);
+            AddImportantLayerOrder(cascade, shadowStyles, shadowMatches);
+            cascade.Apply(computedStyle, ctx);
+            cascade.Return();
 
             if (conditions is not { IsStarting: true })
             {
@@ -431,28 +410,54 @@ namespace AngleSharp.Css
         #region Helpers
 
         /// <summary>
-        /// Applies the presentational hints of the element (e.g. the width attribute of an img),
+        /// Adds the rules of the user agent, which are the first ones.
+        /// </summary>
+        /// <returns>The index of the first rule of the author.</returns>
+        private static Int32 AddDefaultRules(StyleCascade cascade, IStyleCollection styles, List<RuleMatch> matches)
+        {
+            var i = 0;
+
+            for (; i < matches.Count && matches[i].IsDefault; i++)
+            {
+                cascade.AddRule(matches[i].Rule.Style, styles, true, matches[i].LayerRank);
+            }
+
+            return i;
+        }
+
+        private static void AddRules(StyleCascade cascade, IStyleCollection styles, List<RuleMatch> matches, Int32 start, Boolean onlyImportant = false)
+        {
+            for (var i = start; i < matches.Count; i++)
+            {
+                cascade.AddRule(matches[i].Rule.Style, styles, false, matches[i].LayerRank, onlyImportant);
+            }
+        }
+
+        /// <summary>
+        /// Gets the presentational hints of the element (e.g. the width attribute of an img),
         /// which come after the user agent rules and before all other author rules (CSS Cascade 5, 6.1).
         /// </summary>
-        private static void ApplyPresentationalHints(CssStyleDeclaration computedStyle, IElement element)
+        private static CssStyleDeclaration? GetPresentationalHints(IElement element)
         {
             var hints = PresentationalHints.GetDeclarations(element);
 
-            if (hints is not null)
+            if (hints is null)
             {
-                var declarations = new CssStyleDeclaration(element.Owner?.Context);
-                declarations.Update(hints);
-                computedStyle.SetDeclarations(declarations);
+                return null;
             }
+
+            var declarations = new CssStyleDeclaration(element.Owner?.Context);
+            declarations.Update(hints);
+            return declarations;
         }
 
         /// <summary>
         /// For important declarations the order of the cascade layers is reversed:
         /// an earlier layer wins against a later one and against unlayered rules
         /// (CSS Cascade 5, 6.4). The matches are sorted for normal declarations, so
-        /// the important ones of the author are applied once more in that order.
+        /// the important ones of the author are added once more in that order.
         /// </summary>
-        private static void ApplyImportantLayerOrder(CssStyleDeclaration computedStyle, List<RuleMatch> matches)
+        private static void AddImportantLayerOrder(StyleCascade cascade, IStyleCollection styles, List<RuleMatch> matches)
         {
             List<RuleMatch>? important = null;
             var layered = false;
@@ -471,10 +476,7 @@ namespace AngleSharp.Css
             {
                 important!.Sort((x, y) => x.LayerRank != y.LayerRank ? y.LayerRank.CompareTo(x.LayerRank) : RuleMatchComparer.Instance.Compare(x, y));
 
-                foreach (var match in important)
-                {
-                    computedStyle.SetDeclarations(match.Rule.Style.Where(m => m.IsImportant));
-                }
+                AddRules(cascade, styles, important, 0, onlyImportant: true);
             }
         }
 
@@ -681,7 +683,7 @@ namespace AngleSharp.Css
         /// An element of a shadow tree with a part attribute is also styled by the ::part() rules
         /// of the tree its host is in, which win over the ones of its own tree (CSS Shadow Parts 1).
         /// </summary>
-        private static void ApplyPartRules(IStyleCollection styles, IElement element, CssStyleDeclaration computedStyle)
+        private static void AddPartRules(StyleCascade cascade, IStyleCollection styles, IElement element)
         {
             if (styles is not StyleCollection { Scope: { } host } collection || element is IPseudoElement ||
                 element.GetAttribute("part") is not { Length: > 0 } part || element.GetRoot() is not IShadowRoot root ||
@@ -704,7 +706,7 @@ namespace AngleSharp.Css
             {
                 if (!match.IsDefault)
                 {
-                    computedStyle.SetDeclarations(match.Rule.Style);
+                    cascade.AddRule(match.Rule.Style, outer, false, match.LayerRank);
                 }
             }
 

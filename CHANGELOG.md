@@ -11,6 +11,7 @@ Released on tbd.
 - Fixed setting `CssText` of a rule keeping the previous declarations, having no effect for `@viewport`, and always throwing for a keyframe
 - Updated `ICssPageRule` to be an `ICssGroupingRule`
 - Added `CssRuleType.Margin`
+- Added support for `revert` and `revert-layer`
 
 # 1.6.2
 
