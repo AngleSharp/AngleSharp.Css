@@ -51,6 +51,27 @@
         /// <summary>
         /// Avoid a region break before (after, inside) the generated box.
         /// </summary>
-        AvoidRegion
+        AvoidRegion,
+        /// <summary>
+        /// Force one or two page breaks right before (after) the principle box so
+        /// that the next page is a right page if the pages progress from left to
+        /// right, otherwise a left page.
+        /// </summary>
+        Recto,
+        /// <summary>
+        /// Force one or two page breaks right before (after) the principle box so
+        /// that the next page is a left page if the pages progress from left to
+        /// right, otherwise a right page.
+        /// </summary>
+        Verso,
+        /// <summary>
+        /// Always force one region break right before (after) the principle box.
+        /// </summary>
+        Region,
+        /// <summary>
+        /// Force a break through all fragmentation contexts right before (after)
+        /// the principle box, e.g., a column break and a page break.
+        /// </summary>
+        All
     }
 }

@@ -6,8 +6,7 @@ namespace AngleSharp.Css.Declarations
     using static ValueConverters;
 
     /// <summary>
-    /// The size descriptor of @page. It is no property, i.e., it is not registered in the
-    /// declaration factory, and unknown in all other rules.
+    /// The size descriptor of @page (see PageDescriptors).
     /// </summary>
     static class PageSizeDeclaration
     {
@@ -21,7 +20,5 @@ namespace AngleSharp.Css.Declarations
         public static ICssValue InitialValue = InitialValues.PageSizeDecl;
 
         public static PropertyFlags Flags = PropertyFlags.None;
-
-        public static readonly DeclarationInfo Info = new(Name, Converter, Flags, InitialValue);
     }
 }

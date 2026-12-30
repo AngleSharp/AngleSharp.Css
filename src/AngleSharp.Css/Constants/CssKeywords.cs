@@ -2219,6 +2219,61 @@ namespace AngleSharp.Css
         public static readonly String Last = "last";
 
         /// <summary>
+        /// The recto keyword.
+        /// </summary>
+        public static readonly String Recto = "recto";
+
+        /// <summary>
+        /// The verso keyword.
+        /// </summary>
+        public static readonly String Verso = "verso";
+
+        /// <summary>
+        /// The region keyword.
+        /// </summary>
+        public static readonly String Region = "region";
+
+        /// <summary>
+        /// The crop keyword.
+        /// </summary>
+        public static readonly String Crop = "crop";
+
+        /// <summary>
+        /// The cross keyword.
+        /// </summary>
+        public static readonly String Cross = "cross";
+
+        /// <summary>
+        /// The upright keyword.
+        /// </summary>
+        public static readonly String Upright = "upright";
+
+        /// <summary>
+        /// The rotate-left keyword.
+        /// </summary>
+        public static readonly String RotateLeft = "rotate-left";
+
+        /// <summary>
+        /// The rotate-right keyword.
+        /// </summary>
+        public static readonly String RotateRight = "rotate-right";
+
+        /// <summary>
+        /// The before keyword.
+        /// </summary>
+        public static readonly String Before = "before";
+
+        /// <summary>
+        /// The after keyword.
+        /// </summary>
+        public static readonly String After = "after";
+
+        /// <summary>
+        /// The first-letter keyword.
+        /// </summary>
+        public static readonly String FirstLetter = "first-letter";
+
+        /// <summary>
         /// The first-except keyword.
         /// </summary>
         public static readonly String FirstExcept = "first-except";

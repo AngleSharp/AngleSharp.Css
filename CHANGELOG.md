@@ -15,6 +15,9 @@ Released on tbd.
 - Added the `page` property
 - Added the `size` descriptor of `@page`, i.e., an invalid one is dropped even if unknown declarations are included
 - Added `string()` in `content`, e.g., for the margin boxes of `@page`
+- Added the `marks`, `bleed`, and `page-orientation` descriptors of `@page`
+- Added `element()`, `leader()`, `target-counter()`, `target-counters()`, and `target-text()` in `content`
+- Added `recto`, `verso`, `region`, `avoid-region`, and `all` for `break-before` and `break-after`
 
 # 1.6.2
 

@@ -1141,9 +1141,8 @@ namespace AngleSharp.Css.Dom
 
         private CssProperty CreateProperty(String name)
         {
-            if (_parent is ICssPageRule && name.Isi(PageSizeDeclaration.Name) && _context.GetDeclarationInfo(name).Flags == PropertyFlags.Unknown)
+            if (_parent is ICssPageRule && PageDescriptors.Get(name) is { } info && _context.GetDeclarationInfo(name).Flags == PropertyFlags.Unknown)
             {
-                var info = PageSizeDeclaration.Info;
                 return new CssProperty(info.Name, info.Converter, info.Flags);
             }
 
