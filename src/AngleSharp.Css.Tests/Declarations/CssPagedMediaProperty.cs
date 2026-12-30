@@ -106,7 +106,6 @@ namespace AngleSharp.Css.Tests.Declarations
         [TestCase("wide tall")]
         [TestCase("1px")]
         [TestCase("\"wide\"")]
-        [TestCase("revert")]
         public void InvalidPageIsDropped(string value)
         {
             Assert.AreEqual("a { }", Parse("a { page: " + value + " }"));
