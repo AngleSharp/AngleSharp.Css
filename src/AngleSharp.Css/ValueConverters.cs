@@ -225,7 +225,7 @@ namespace AngleSharp.Css
             CalcConverter);
 
         /// <summary>
-        /// Represents a (calculated) length object that is no percentage.
+        /// Represents a length object that is no percentage, or a calculation.
         /// </summary>
         public static readonly IValueConverter AbsoluteOrRelativeLengthConverter = Or(FromParser(source => source.ParseLength()), CalcConverter);
 

@@ -57,6 +57,8 @@ namespace AngleSharp.Css.Declarations
             // the one of several values assigned on the page
             private static readonly Argument Position = OneOf(CssKeywords.First, CssKeywords.Start, CssKeywords.Last, CssKeywords.FirstExcept);
 
+            private static readonly Argument AttributeType = OneOf("url", "string");
+
             private static readonly ContentFunction Element = new(FunctionNames.Element, 1, Name, Position);
 
             /// <summary>
@@ -187,12 +189,25 @@ namespace AngleSharp.Css.Declarations
                     return Text(source) ?? source.ParseUri()?.CssText;
                 }
 
-                var name = source.ParseCustomName();
+                var text = source.ParseCustomName();
                 source.SkipSpacesAndComments();
-                var type = OneOf("url", "string")(source);
 
-                return name is not null && source.SkipGetSkip() == Symbols.RoundBracketClose ?
-                    FunctionNames.Attr.CssFunction(type is null ? name : String.Concat(name, " ", type)) : null;
+                if (AttributeType(source) is { } type)
+                {
+                    text = text is null ? null : String.Concat(text, " ", type);
+                }
+
+                var end = source.SkipGetSkip();
+
+                if (end == Symbols.Comma)
+                {
+                    // the fallback, or the type as in older drafts, e.g., attr(href, url)
+                    var last = Text(source) ?? AttributeType(source);
+                    text = text is null || last is null ? null : String.Concat(text, ", ", last);
+                    end = source.SkipGetSkip();
+                }
+
+                return text is not null && end == Symbols.RoundBracketClose ? FunctionNames.Attr.CssFunction(text) : null;
             }
 
             private static Argument OneOf(params String[] keywords) => source =>
