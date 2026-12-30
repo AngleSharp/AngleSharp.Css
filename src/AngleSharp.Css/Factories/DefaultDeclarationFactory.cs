@@ -61,13 +61,6 @@ namespace AngleSharp.Css
                     flags: RunningDeclaration.Flags)
             },
             {
-                AllDeclaration.Name, new DeclarationInfo(
-                    name: AllDeclaration.Name,
-                    converter: AllDeclaration.Converter,
-                    initialValue: AllDeclaration.InitialValue,
-                    flags: AllDeclaration.Flags)
-            },
-            {
                 StringSetDeclaration.Name, new DeclarationInfo(
                     name: StringSetDeclaration.Name,
                     converter: StringSetDeclaration.Converter,
@@ -244,6 +237,13 @@ namespace AngleSharp.Css
                     converter: ClearDeclaration.Converter,
                     initialValue: ClearDeclaration.InitialValue,
                     flags: ClearDeclaration.Flags)
+            },
+            {
+                AllDeclaration.Name, new DeclarationInfo(
+                    name: AllDeclaration.Name,
+                    converter: AllDeclaration.Converter,
+                    initialValue: AllDeclaration.InitialValue,
+                    flags: AllDeclaration.Flags)
             },
             {
                 DisplayDeclaration.Name, new DeclarationInfo(
