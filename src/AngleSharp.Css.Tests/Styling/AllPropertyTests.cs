@@ -36,6 +36,8 @@ namespace AngleSharp.Css.Tests.Styling
         [TestCase("a { margin: 1px; --x: 1; direction: rtl; all: unset }", "a { --x: 1; direction: rtl; all: unset }")]
         [TestCase("a { width: 1px !important; height: 2px; all: unset }", "a { width: 1px !important; all: unset }")]
         [TestCase("a { all: unset !important; all: initial }", "a { all: unset !important }")]
+        [TestCase("a { all: unset !important; color: red; overflow: hidden; margin: 1px; --x: 1 }", "a { all: unset !important; --x: 1 }")]
+        [TestCase("a { all: unset !important; color: red !important }", "a { all: unset !important; color: rgba(255, 0, 0, 1) !important }")]
         [TestCase("a { all: red }", "a { }")]
         [TestCase("a { all: unset unset }", "a { }")]
         public void DeclarationIsKept(string css, string expected)
@@ -56,6 +58,11 @@ namespace AngleSharp.Css.Tests.Styling
             Assert.AreEqual("a { all: unset; width: 1px }", style.Parent!.CssText);
             Assert.AreEqual("", style.GetDirection());
             Assert.AreEqual("", style.GetPropertyValue("--x"));
+
+            style.SetProperty("border-top-width", "1px");
+            Assert.AreEqual("", style.GetBorder());
+            Assert.AreEqual("", style.GetBorderWidth());
+            Assert.AreEqual("unset", style.GetBorderColor());
 
             style.RemoveProperty("all");
             Assert.AreEqual("", style.GetColor());
@@ -112,6 +119,19 @@ namespace AngleSharp.Css.Tests.Styling
         public void DeclarationTakesPartInTheCascade(string css, string property, string expected)
         {
             Assert.AreEqual(expected, Get("body { color: red; margin: 0 } " + css, property));
+        }
+
+        [TestCase("#t { all: unset; margin-left: 3px; margin-inline-start: 5px }", "margin-left", "3px")]
+        [TestCase("#t { all: unset; margin-left: 3px; margin-inline-start: 5px }", "margin-right", "5px")]
+        [TestCase("#t { all: unset; margin-inline-start: 5px; margin-right: 3px }", "margin-right", "3px")]
+        [TestCase("#t { all: inherit; margin-inline-start: 5px }", "margin-right", "5px")]
+        [TestCase("#t { all: inherit; margin-inline-start: 5px }", "margin-left", "7px")]
+        [TestCase("#t { margin-inline-start: 5px } #t { all: inherit }", "margin-right", "7px")]
+        [TestCase("#t { writing-mode: vertical-rl } #t { all: unset; margin-inline-start: 5px; margin-right: 3px }", "margin-right", "3px")]
+        [TestCase("#t { writing-mode: vertical-rl } #t { margin-block-start: 5px; all: unset; margin-block-start: 6px }", "margin-top", "6px")]
+        public void LogicalPropertiesAreResetInTheInheritedDirection(string css, string property, string expected)
+        {
+            Assert.AreEqual(expected, Get("body { margin: 7px; direction: rtl } " + css, property));
         }
 
         [TestCase("all: unset", "color", Red)]

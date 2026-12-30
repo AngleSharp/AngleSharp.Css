@@ -207,10 +207,20 @@ namespace AngleSharp.Css.Dom
         /// </summary>
         private ICssProperty GetPropertyFromAll(String name)
         {
-            var all = _hasAll && AllDeclaration.Covers(name) ? GetDeclaration(AllDeclaration.Name) : null;
-            var info = all is not null ? _context.GetDeclarationInfo(name) : null;
-            return info is not null && info.Flags != PropertyFlags.Unknown && info.Longhands.All(m => GetDeclaration(m) is null) ? new CssProperty(name, info.Converter, info.Flags, all.RawValue, all.IsImportant) : null;
+            var all = _hasAll && AllDeclaration.Covers(name, _context) ? GetDeclaration(AllDeclaration.Name) : null;
+
+            if (all is null || HasLonghand(name))
+            {
+                return null;
+            }
+
+            var info = _context.GetDeclarationInfo(name);
+            return new CssProperty(name, info.Converter, info.Flags, all.RawValue, all.IsImportant);
         }
+
+        // the longhands of, e.g., `border` are shorthands as well
+        private Boolean HasLonghand(String name) =>
+            _context.GetDeclarationInfo(name).Longhands.Any(m => GetDeclaration(m) is not null || HasLonghand(m));
 
         public void SetParent(ICssRule parent) => _parent = parent;
 
@@ -1241,7 +1251,8 @@ namespace AngleSharp.Css.Dom
             // (shifting the list and invalidating the index each time) they are cleared and
             // the list is compacted once, which keeps merging linear in the number of entries.
             var count = _declarations.Count;
-            var removed = false;
+            // the first one that is cleared
+            var removed = Int32.MaxValue;
 
             foreach (var newdecl in decls)
             {
@@ -1254,7 +1265,7 @@ namespace AngleSharp.Css.Dom
                     {
                         _declarations[idx] = null;
                         _declarationIndex?.Remove(newdecl.Name);
-                        removed = true;
+                        removed = Math.Min(removed, idx);
                         skip = false;
                     }
                     else
@@ -1270,14 +1281,14 @@ namespace AngleSharp.Css.Dom
                 }
             }
 
-            if (removed)
+            if (removed != Int32.MaxValue)
             {
                 // compacted in place: only the entries that moved need a new index, the index
                 // is not cleared (it may have room for thousands of entries, e.g., the custom
                 // properties of :root) and built again for every rule replacing a declaration
-                var write = 0;
+                var write = removed;
 
-                for (var read = 0; read < _declarations.Count; read++)
+                for (var read = removed; read < _declarations.Count; read++)
                 {
                     var declaration = _declarations[read];
 
@@ -1355,7 +1366,7 @@ namespace AngleSharp.Css.Dom
 
             EnsureWritable();
             Adopt(property);
-            _declarations.RemoveAll(m => AllDeclaration.Covers(m.Name) && (property.IsImportant || !m.IsImportant));
+            _declarations.RemoveAll(m => AllDeclaration.Covers(m.Name, _context) && (property.IsImportant || !m.IsImportant));
             _declarations.Add(property);
             _hasAll = true;
             RebuildIndex();
@@ -1363,6 +1374,11 @@ namespace AngleSharp.Css.Dom
 
         private void SetLonghand(ICssProperty property)
         {
+            if (_hasAll && !property.IsImportant && GetDeclaration(AllDeclaration.Name) is { IsImportant: true } && AllDeclaration.Covers(property.Name, _context))
+            {
+                return;
+            }
+
             EnsureWritable();
             var index = Find(_declarations, _declarationIndex, property.Name, _declarations.Count);
 

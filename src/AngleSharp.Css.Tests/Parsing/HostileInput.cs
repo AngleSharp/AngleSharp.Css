@@ -88,6 +88,22 @@ namespace AngleSharp.Css.Tests.Parsing
         }
 
         [Test]
+        public void ManyRulesResettingAllPropertiesKeepManyCustomProperties()
+        {
+            var names = String.Concat(Enumerable.Range(0, 40000).Select(i => "--a" + i + ":1;"));
+            var style = ComputedStyle("p{" + names + "}" + Repeat("p{all:unset}", 40000));
+            Assert.AreEqual("1", style.GetPropertyValue("--a0"));
+        }
+
+        [Test]
+        public void ManyLayersRevertingAllPropertiesAreApplied()
+        {
+            var names = String.Concat(new DefaultDeclarationFactory().Names.Select(m => m + ":inherit;"));
+            var style = ComputedStyle("body{color:red}p{" + names + "}" + Repeat("@layer{p{all:revert-layer}}", 10000) + "p{all:revert-layer}");
+            Assert.AreEqual("rgba(255, 0, 0, 1)", style.GetPropertyValue("color"));
+        }
+
+        [Test]
         public void ManyRevertedLayersAreRolledBack()
         {
             var style = ComputedStyle(Repeat("@layer{p{border:revert-layer;margin:revert-layer}}", 10000));

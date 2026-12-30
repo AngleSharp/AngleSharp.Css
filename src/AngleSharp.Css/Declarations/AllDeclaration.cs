@@ -1,6 +1,7 @@
 #nullable disable
 namespace AngleSharp.Css.Declarations
 {
+    using AngleSharp;
     using AngleSharp.Css.Dom;
     using AngleSharp.Css.Parser;
     using AngleSharp.Css.Values;
@@ -30,9 +31,13 @@ namespace AngleSharp.Css.Declarations
         public static IEnumerable<String> GetNames(Boolean inherited) => inherited ? Names.Inherited : Names.Others;
 
         /// <summary>
-        /// Checks if the shorthand stands for the property with the given name.
+        /// Checks if the shorthand stands for the property with the given name, which has to be a
+        /// known one: the number of these is limited.
         /// </summary>
-        public static Boolean Covers(String name) =>
+        public static Boolean Covers(String name, IBrowsingContext context) =>
+            Covers(name) && context.GetDeclarationInfo(name).Flags != PropertyFlags.Unknown;
+
+        private static Boolean Covers(String name) =>
             !name.StartsWith("--", StringComparison.Ordinal) && !name.Is(PropertyNames.Direction) && !name.Is(PropertyNames.UnicodeBidi);
 
         // separate, as the factory uses this class

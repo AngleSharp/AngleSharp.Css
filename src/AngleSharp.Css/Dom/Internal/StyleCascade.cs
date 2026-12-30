@@ -91,8 +91,16 @@ namespace AngleSharp.Css.Dom
 
             if (hasAll)
             {
-                // it may win over any of the declarations
-                rollbacks = target.Declarations.ToDictionary(m => m.Name, m => new Rollback(m.Name), StringComparer.Ordinal);
+                // it may win over any of the declarations it stands for
+                rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal);
+
+                foreach (var declaration in target.Declarations)
+                {
+                    if (AllDeclaration.Covers(declaration.Name, context))
+                    {
+                        rollbacks[declaration.Name] = new Rollback(declaration.Name);
+                    }
+                }
             }
 
             if (rollbacks is not null)
@@ -122,8 +130,9 @@ namespace AngleSharp.Css.Dom
                 {
                     hasLogical = true;
 
-                    if (rollbacks.TryGetValue(declaration.Name, out var rollback) || rollbacks.TryGetValue(physical, out rollback))
+                    if (rollbacks.ContainsKey(declaration.Name) || rollbacks.ContainsKey(physical))
                     {
+                        var rollback = new Rollback(physical);
                         rollbacks[declaration.Name] = rollback;
                         rollbacks[physical] = rollback;
                         removed.Add(declaration.Name);
@@ -146,6 +155,10 @@ namespace AngleSharp.Css.Dom
             }
 
             var pending = new HashSet<Rollback>(rollbacks.Values);
+            // apart from the others, as there may be thousands of custom properties
+            var covered = new HashSet<Rollback>(pending.Where(m => AllDeclaration.Covers(m.Name, context)));
+            // the layers an `all` reverts, which are the same for all these properties
+            var revertedByAll = new HashSet<Layer>();
             Walk(important: true);
             Walk(important: false);
 
@@ -220,7 +233,16 @@ namespace AngleSharp.Css.Dom
 
                         if (declaration.Name.Is(AllDeclaration.Name))
                         {
-                            pending.RemoveWhere(m => AllDeclaration.Covers(m.Name) && m.Visit(step.Layer, declaration));
+                            if (!revertedByAll.Contains(step.Layer))
+                            {
+                                covered.RemoveWhere(m => m.Visit(step.Layer, declaration) && pending.Remove(m));
+
+                                if (ReferenceEquals(declaration.RawValue, CssRevertValue.Layer))
+                                {
+                                    revertedByAll.Add(step.Layer);
+                                }
+                            }
+
                             continue;
                         }
 
@@ -243,9 +265,11 @@ namespace AngleSharp.Css.Dom
 
             void Visit(Step step, String name, ICssProperty declaration)
             {
-                if (rollbacks.TryGetValue(name, out var rollback) && pending.Contains(rollback) && rollback.Visit(step.Layer, declaration))
+                if (rollbacks.TryGetValue(name, out var rollback) && pending.Contains(rollback) &&
+                    !(revertedByAll.Contains(step.Layer) && covered.Contains(rollback)) && rollback.Visit(step.Layer, declaration))
                 {
                     pending.Remove(rollback);
+                    covered.Remove(rollback);
                 }
             }
         }
@@ -308,7 +332,12 @@ namespace AngleSharp.Css.Dom
                 }
                 else if (ReferenceEquals(keyword, CssRevertValue.Layer))
                 {
-                    _layers.Add(layer);
+                    // the ones an `all` reverts are kept once for all properties
+                    if (!declaration.Name.Is(AllDeclaration.Name))
+                    {
+                        _layers.Add(layer);
+                    }
+
                     return false;
                 }
 
