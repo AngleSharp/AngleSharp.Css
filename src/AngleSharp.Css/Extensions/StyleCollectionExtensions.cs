@@ -295,8 +295,8 @@ namespace AngleSharp.Css
                 animated.SetProperty(value.Key, value.Value);
             }
 
-            // an important declaration stays
-            style.SetDeclarations(animated);
+            // an important declaration stays, and there is no cascade to roll back for the values
+            style.SetDeclarations(animated.Where(m => m.RawValue is not CssRevertValue));
         }
 
         /// <summary>

@@ -56,18 +56,11 @@ namespace AngleSharp.Css.Dom
                 order[property.Name] = order.Count;
             }
 
-            var writingMode = declarations.GetPropertyValue(PropertyNames.WritingMode);
-            var vertical = writingMode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase) ||
-                writingMode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase) ||
-                writingMode.StartsWith("tb", StringComparison.OrdinalIgnoreCase);
-            var blockFromLeft = writingMode.EndsWith("-lr", StringComparison.OrdinalIgnoreCase);
-            var inlineReversed = declarations.GetPropertyValue(PropertyNames.Direction).Isi(CssKeywords.Rtl) != writingMode.Isi("sideways-lr");
+            var flow = new Flow(declarations);
 
             foreach (var property in logical)
             {
-                var physical = Sides.TryGetValue(property.Name, out var side)
-                    ? side.Prefix + MapSide(side.Side, vertical, blockFromLeft, inlineReversed) + side.Suffix
-                    : Sizes[property.Name].Prefix + (Sizes[property.Name].IsInline != vertical ? "width" : "height");
+                var physical = flow.GetPhysicalName(property.Name)!;
                 var existing = order.TryGetValue(physical, out var physicalIndex) ? declarations.GetProperty(physical) : null;
 
                 if (existing is null || (property.IsImportant == existing.IsImportant ? order[property.Name] > physicalIndex : property.IsImportant))
@@ -85,15 +78,6 @@ namespace AngleSharp.Css.Dom
                 }
             }
         }
-
-        // the inline axis runs left to right (top to bottom when vertical) unless reversed by rtl
-        private static String MapSide(String side, Boolean vertical, Boolean blockFromLeft, Boolean inlineReversed) => side switch
-        {
-            "block-start" => !vertical ? "top" : blockFromLeft ? "left" : "right",
-            "block-end" => !vertical ? "bottom" : blockFromLeft ? "right" : "left",
-            "inline-start" => vertical ? (inlineReversed ? "bottom" : "top") : (inlineReversed ? "right" : "left"),
-            _ => vertical ? (inlineReversed ? "top" : "bottom") : (inlineReversed ? "left" : "right"),
-        };
 
         private static Dictionary<String, SideMapping> CreateSides()
         {
@@ -118,6 +102,47 @@ namespace AngleSharp.Css.Dom
                 }
             }
         }
+
+        /// <summary>
+        /// The writing mode and direction the given declarations have.
+        /// </summary>
+        public readonly struct Flow
+        {
+            private readonly Boolean _isVertical;
+            private readonly Boolean _isBlockFromLeft;
+            private readonly Boolean _isInlineReversed;
+
+            public Flow(CssStyleDeclaration declarations)
+            {
+                var writingMode = declarations.GetPropertyValue(PropertyNames.WritingMode);
+                _isVertical = writingMode.StartsWith("vertical", StringComparison.OrdinalIgnoreCase) ||
+                    writingMode.StartsWith("sideways", StringComparison.OrdinalIgnoreCase) ||
+                    writingMode.StartsWith("tb", StringComparison.OrdinalIgnoreCase);
+                _isBlockFromLeft = writingMode.EndsWith("-lr", StringComparison.OrdinalIgnoreCase);
+                _isInlineReversed = declarations.GetPropertyValue(PropertyNames.Direction).Isi(CssKeywords.Rtl) != writingMode.Isi("sideways-lr");
+            }
+
+            /// <summary>
+            /// Gets the physical property the logical one stands for, or null for another property.
+            /// </summary>
+            public String? GetPhysicalName(String name)
+            {
+                if (Sides.TryGetValue(name, out var side))
+                {
+                    return side.Prefix + MapSide(side.Side) + side.Suffix;
+                }
+
+                return Sizes.TryGetValue(name, out var size) ? size.Prefix + (size.IsInline != _isVertical ? "width" : "height") : null;
+            }
+
+            // the inline axis runs left to right (top to bottom when vertical) unless reversed by rtl
+            private String MapSide(String side) => side switch
+            {
+                "block-start" => !_isVertical ? "top" : _isBlockFromLeft ? "left" : "right",
+                "block-end" => !_isVertical ? "bottom" : _isBlockFromLeft ? "right" : "left",
+                "inline-start" => _isVertical ? (_isInlineReversed ? "bottom" : "top") : (_isInlineReversed ? "right" : "left"),
+                _ => _isVertical ? (_isInlineReversed ? "top" : "bottom") : (_isInlineReversed ? "left" : "right"),
+            };        }
 
         private readonly struct SideMapping
         {

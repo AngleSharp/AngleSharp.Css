@@ -4,6 +4,7 @@ namespace AngleSharp.Css.Tests.Styling
     using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using NUnit.Framework;
+    using System.Collections.Generic;
     using System.Threading.Tasks;
 
     /// <summary>
@@ -29,6 +30,7 @@ namespace AngleSharp.Css.Tests.Styling
         [TestCase("a { margin: revert }")]
         [TestCase("a { --x: revert }")]
         [TestCase("a { overflow: revert-layer }")]
+        [TestCase("a { order: revert }")]
         public void KeywordsAreKept(string css)
         {
             Assert.AreEqual(css, new CssParser().ParseStyleSheet(css).ToCss());
@@ -105,6 +107,23 @@ namespace AngleSharp.Css.Tests.Styling
             Assert.AreEqual(expected, await GetAsync(css, "width", "<img id=t width=20>"));
         }
 
+        // the user agent has `p { margin: 1em 0 }`
+        [TestCase("* { margin: 0 } p { margin-block: revert }", "margin-top", "16px")]
+        [TestCase("p { margin-block-start: revert }", "margin-top", "16px")]
+        [TestCase("p { margin-inline-start: revert; margin-left: 5px }", "margin-left", "5px")]
+        [TestCase("p { margin-left: 5px; margin-inline-start: revert }", "margin-left", "0px")]
+        [TestCase("p { margin-left: 5px !important; margin-inline-start: revert }", "margin-left", "5px")]
+        [TestCase("p { margin-inline-start: 5px } p { margin-left: revert }", "margin-left", "0px")]
+        [TestCase("p { direction: rtl; margin-right: 5px; margin-inline-start: revert }", "margin-right", "0px")]
+        [TestCase("body { direction: rtl } p { margin: 5px } p { margin-inline: revert }", "margin-right", "0px")]
+        [TestCase("@layer a { p { margin-left: 5px } } p { margin-inline-start: revert-layer }", "margin-left", "5px")]
+        [TestCase("@layer a { p { width: 10px } } p { inline-size: revert-layer }", "width", "10px")]
+        [TestCase("@layer a { p { margin-left: 1px } } @layer b { p { margin-inline-start: 2px } } p { margin-left: revert-layer }", "margin-left", "2px")]
+        public async Task LogicalPropertiesShareTheRollbackWithThePhysicalOnes(string css, string property, string expected)
+        {
+            Assert.AreEqual(expected, await GetAsync(css, property, "<p id=t>x</p>"));
+        }
+
         [TestCase("p { margin: 1px } p { margin: revert }", "margin-top", "16px")]
         [TestCase("p { margin: 1px } p { margin-top: revert }", "margin-left", "1px")]
         [TestCase("@layer a { p { margin: 2px } } p { margin: 1px; margin-left: revert-layer }", "margin-left", "2px")]
@@ -137,6 +156,20 @@ namespace AngleSharp.Css.Tests.Styling
             var root = document.GetElementById("t")!.AttachShadow(ShadowRootMode.Open);
             root.InnerHtml = $"<style>{shadowCss}</style><b part=x>x</b>";
             Assert.AreEqual(expected, document.DefaultView!.GetComputedStyle(root.QuerySelector("b")!).GetColor());
+        }
+
+        [Test]
+        public void AnimatedKeywordsAreIgnored()
+        {
+            var config = Configuration.Default.WithCss().With(new KeywordAnimation());
+            var document = "<style>p { color: green }</style><p id=t>x</p>".ToHtmlDocument(config);
+            Assert.AreEqual(Green, document.DefaultView!.GetComputedStyle(document.GetElementById("t")!).GetColor());
+        }
+
+        private sealed class KeywordAnimation : IAnimatedValueProvider
+        {
+            public IReadOnlyDictionary<string, string> GetAnimatedValues(IElement element, ICssStyleDeclaration style) =>
+                new Dictionary<string, string> { { "color", "revert-layer" } };
         }
 
         [Test]

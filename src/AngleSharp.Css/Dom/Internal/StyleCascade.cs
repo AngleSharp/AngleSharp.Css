@@ -43,7 +43,7 @@ namespace AngleSharp.Css.Dom
         /// styles the rule is from).
         /// </summary>
         public void AddRule(ICssStyleDeclaration style, Object tree, Boolean isDefault, Int32 layerRank, Boolean onlyImportant = false) =>
-            _steps.Add(new Step(style, tree, isDefault, layerRank, onlyImportant));
+            _steps.Add(new Step(style, new Layer(tree, isDefault, layerRank), onlyImportant));
 
         public void AddHints(ICssStyleDeclaration? style) => AddLayer(style, HintsRank);
 
@@ -53,7 +53,7 @@ namespace AngleSharp.Css.Dom
         {
             if (style is not null)
             {
-                _steps.Add(new Step(style, null, false, rank, false));
+                _steps.Add(new Step(style, new Layer(null, false, rank), false));
             }
         }
 
@@ -67,109 +67,228 @@ namespace AngleSharp.Css.Dom
                 target.SetDeclarations(step.OnlyImportant ? step.Style.Where(m => m.IsImportant) : step.Style);
             }
 
-            List<ICssProperty>? reverts = null;
+            Dictionary<String, Rollback>? rollbacks = null;
 
             foreach (var declaration in target.Declarations)
             {
                 if (declaration.RawValue is CssRevertValue)
                 {
-                    (reverts ??= new List<ICssProperty>()).Add(declaration);
+                    (rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal))[declaration.Name] = new Rollback(declaration);
                 }
             }
 
-            if (reverts is not null)
+            if (rollbacks is not null)
             {
-                foreach (var declaration in reverts)
+                RollBack(target, rollbacks, context);
+            }
+        }
+
+        /// <summary>
+        /// Replaces the keywords by the declarations that win without the ones of the origin or
+        /// the layer that is reverted. These may be keywords as well, so the declarations are
+        /// walked once from the last to the first, leaving out what is reverted by then.
+        /// </summary>
+        private void RollBack(CssStyleDeclaration target, Dictionary<String, Rollback> rollbacks, IBrowsingContext context)
+        {
+            var flow = new LogicalProperties.Flow(target);
+            // the later one of a pair wins, which has to be the result, so both are removed
+            var removed = new HashSet<String>(StringComparer.Ordinal);
+
+            // a logical property shares the cascade with its physical counterpart, which is only a
+            // guess if the element inherits its writing mode or direction: these are not known here
+            foreach (var declaration in target.Declarations)
+            {
+                if (flow.GetPhysicalName(declaration.Name) is { } physical)
                 {
-                    target.ReplaceDeclaration(RollBack(declaration, context));
+                    if (rollbacks.TryGetValue(declaration.Name, out var rollback) || rollbacks.TryGetValue(physical, out rollback))
+                    {
+                        rollbacks[declaration.Name] = rollback;
+                        rollbacks[physical] = rollback;
+                        removed.Add(declaration.Name);
+                        removed.Add(physical);
+                    }
+                }
+            }
+
+            var pending = new HashSet<Rollback>(rollbacks.Values);
+            Walk(important: true);
+            Walk(important: false);
+
+            var results = new List<ICssProperty>();
+
+            foreach (var rollback in new HashSet<Rollback>(rollbacks.Values))
+            {
+                if (rollback.GetResult(context) is { } result)
+                {
+                    results.Add(result);
+                }
+                else
+                {
+                    removed.Add(rollback.Name);
+                }
+            }
+
+            target.RemoveDeclarations(removed);
+
+            foreach (var result in results)
+            {
+                target.ReplaceDeclaration(result);
+            }
+
+            void Walk(Boolean important)
+            {
+                for (var i = _steps.Count - 1; i >= 0 && pending.Count > 0; i--)
+                {
+                    var step = _steps[i];
+
+                    if (step.OnlyImportant && !important)
+                    {
+                        continue;
+                    }
+
+                    var declarations = step.Style as IReadOnlyList<ICssProperty> ?? step.Style.ToArray();
+
+                    for (var j = declarations.Count - 1; j >= 0; j--)
+                    {
+                        var declaration = declarations[j];
+
+                        if (declaration.IsImportant != important)
+                        {
+                            continue;
+                        }
+
+                        Visit(step, declaration.Name, declaration);
+
+                        // `overflow` is kept as a shorthand
+                        if (declaration.IsShorthand)
+                        {
+                            foreach (var longhand in context.GetDeclarationInfo(declaration.Name).Longhands)
+                            {
+                                if (rollbacks.ContainsKey(longhand) && step.Style.GetProperty(longhand) is { } property)
+                                {
+                                    Visit(step, longhand, property);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            void Visit(Step step, String name, ICssProperty declaration)
+            {
+                if (rollbacks.TryGetValue(name, out var rollback) && pending.Contains(rollback) && rollback.Visit(step.Layer, declaration))
+                {
+                    pending.Remove(rollback);
                 }
             }
         }
 
         /// <summary>
-        /// Finds the declaration that wins without the ones of the origin or the layer that is
-        /// reverted, which may be another keyword.
+        /// The search for the declaration that replaces a keyword.
         /// </summary>
-        private ICssProperty RollBack(ICssProperty declaration, IBrowsingContext context)
+        private sealed class Rollback
         {
-            var name = declaration.Name;
-            var candidates = new List<KeyValuePair<Step, ICssProperty>>();
+            private readonly ICssProperty _keyword;
+            private readonly HashSet<Layer> _layers = new();
+            private Boolean _isAuthorReverted;
+            private ICssProperty? _winner;
 
-            foreach (var step in _steps)
+            public Rollback(ICssProperty keyword)
             {
-                if (step.Style.GetProperty(name) is { RawValue: not null } candidate && (candidate.IsImportant || !step.OnlyImportant))
-                {
-                    candidates.Add(new KeyValuePair<Step, ICssProperty>(step, candidate));
-                }
+                _keyword = keyword;
             }
 
-            while (FindWinner(candidates) is { } winner)
-            {
-                var step = winner.Key;
+            public String Name => _keyword.Name;
 
-                if (winner.Value.RawValue is not CssRevertValue keyword)
+            /// <summary>
+            /// Looks at the next declaration, from the last to the first in the cascade.
+            /// </summary>
+            /// <returns>True if the search is over.</returns>
+            public Boolean Visit(Layer layer, ICssProperty declaration)
+            {
+                if ((_isAuthorReverted && !layer.IsDefault) || _layers.Contains(layer))
                 {
-                    // the priority stays the one of the keyword, e.g., for the animated values
-                    return winner.Value.IsImportant == declaration.IsImportant || winner.Value is not CssProperty property ? winner.Value :
-                        new CssProperty(name, property.Converter, property.Flags, property.RawValue, declaration.IsImportant);
+                    return false;
+                }
+                else if (declaration.RawValue is not CssRevertValue keyword)
+                {
+                    _winner = declaration;
+                    return true;
                 }
                 else if (ReferenceEquals(keyword, CssRevertValue.Layer))
                 {
-                    candidates.RemoveAll(m => m.Key.IsSameLayer(step));
+                    _layers.Add(layer);
+                    return false;
                 }
-                else if (step.IsDefault)
-                {
-                    break;
-                }
-                else
-                {
-                    candidates.RemoveAll(m => !m.Key.IsDefault);
-                }
+
+                _isAuthorReverted = true;
+                // there is no origin before the one of the user agent
+                return layer.IsDefault;
             }
 
-            var unset = context.CreateProperty(name);
-            unset.InitValue(CssKeywords.Unset);
-            unset.InitImportant(declaration.IsImportant);
-            return unset;
+            /// <summary>
+            /// Gets the declaration to use, or null for a custom property that is not declared.
+            /// </summary>
+            public ICssProperty? GetResult(IBrowsingContext context)
+            {
+                if (_winner is null)
+                {
+                    if (Name.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        return null;
+                    }
+
+                    // a longhand of `overflow`, which may still be declared, has to win over it
+                    var unset = context.CreateProperty(_keyword.Name);
+                    unset.InitValue(CssKeywords.Unset);
+                    unset.InitImportant(_keyword.IsImportant);
+                    return unset;
+                }
+
+                // the priority stays the one of the keyword, e.g., for the animated values
+                return _winner.IsImportant == _keyword.IsImportant || _winner is not CssProperty property ? _winner :
+                    new CssProperty(property.Name, property.Converter, property.Flags, property.RawValue, _keyword.IsImportant);
+            }
         }
 
-        private static KeyValuePair<Step, ICssProperty>? FindWinner(List<KeyValuePair<Step, ICssProperty>> candidates)
+        /// <summary>
+        /// A cascade layer of the user agent or of the author, whose trees have their own ones.
+        /// </summary>
+        private readonly struct Layer : IEquatable<Layer>
         {
-            KeyValuePair<Step, ICssProperty>? winner = null;
+            private readonly Object? _tree;
+            private readonly Int32 _rank;
 
-            foreach (var candidate in candidates)
+            public Layer(Object? tree, Boolean isDefault, Int32 rank)
             {
-                if (winner is null || !winner.Value.Value.IsImportant || candidate.Value.IsImportant)
-                {
-                    winner = candidate;
-                }
+                _tree = tree;
+                _rank = rank;
+                IsDefault = isDefault;
             }
 
-            return winner;
+            public Boolean IsDefault { get; }
+
+            public Boolean Equals(Layer other) => ReferenceEquals(_tree, other._tree) && IsDefault == other.IsDefault && _rank == other._rank;
+
+            public override Boolean Equals(Object? obj) => obj is Layer other && Equals(other);
+
+            public override Int32 GetHashCode() => IsDefault ? ~_rank : _rank;
         }
 
         private readonly struct Step
         {
-            private readonly Object? _tree;
-            private readonly Int32 _layerRank;
-
-            public Step(ICssStyleDeclaration style, Object? tree, Boolean isDefault, Int32 layerRank, Boolean onlyImportant)
+            public Step(ICssStyleDeclaration style, Layer layer, Boolean onlyImportant)
             {
                 Style = style;
-                IsDefault = isDefault;
+                Layer = layer;
                 OnlyImportant = onlyImportant;
-                _tree = tree;
-                _layerRank = layerRank;
             }
 
             public ICssStyleDeclaration Style { get; }
 
-            public Boolean IsDefault { get; }
+            public Layer Layer { get; }
 
             public Boolean OnlyImportant { get; }
-
-            public Boolean IsSameLayer(Step other) =>
-                ReferenceEquals(_tree, other._tree) && IsDefault == other.IsDefault && _layerRank == other._layerRank;
         }
     }
 }

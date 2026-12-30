@@ -68,6 +68,21 @@ namespace AngleSharp.Css.Tests.Parsing
             return document.DefaultView.GetComputedStyle(document.QuerySelector("p"));
         }
 
+        [Test]
+        public void ManyRevertedPropertiesOfManyRulesAreRolledBack()
+        {
+            var names = String.Concat(Enumerable.Range(0, 20000).Select(i => "--a" + i + ":revert;"));
+            var style = ComputedStyle(Repeat("p{top:1px}", 20000) + "p{" + names + "top:revert}");
+            Assert.AreEqual("auto", style.GetPropertyValue("top"));
+        }
+
+        [Test]
+        public void ManyRevertedLayersAreRolledBack()
+        {
+            var style = ComputedStyle(Repeat("@layer{p{border:revert-layer;margin:revert-layer}}", 10000));
+            Assert.AreEqual("16px", style.GetPropertyValue("margin-top"));
+        }
+
         [TestCase("1px + ", "1px", "10001px")]
         [TestCase("1px - ", "1px", "-9999px")]
         [TestCase("1 * ", "3px", "3px")]
