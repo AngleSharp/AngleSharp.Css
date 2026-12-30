@@ -190,6 +190,16 @@ namespace AngleSharp.Css.Parser
 
         #region Internal Methods
 
+        /// <summary>
+        /// Parses the declaration text as the declarations of the given rule.
+        /// </summary>
+        internal ICssStyleDeclaration? ParseDeclaration(String declarationText, ICssRule? parent)
+        {
+            var style = new CssStyleDeclaration(_context);
+            style.SetParent(parent);
+            return Parse(declarationText, (b, t) => b.FillDeclarations(null, style, t));
+        }
+
         internal ICssProperty? ParseProperty(String propertyText)
         {
             var style = new CssStyleDeclaration(_context);

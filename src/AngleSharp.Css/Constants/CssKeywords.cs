@@ -2217,6 +2217,11 @@ namespace AngleSharp.Css
         /// The last keyword.
         /// </summary>
         public static readonly String Last = "last";
+
+        /// <summary>
+        /// The first-except keyword.
+        /// </summary>
+        public static readonly String FirstExcept = "first-except";
     
 
         /// <summary>

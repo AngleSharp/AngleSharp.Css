@@ -154,6 +154,11 @@ namespace AngleSharp.Css
         public static readonly IValueConverter CustomIdentConverter = new IdentifierValueConverter(IdentParser.ParseCustomIdent);
 
         /// <summary>
+        /// Represents a name given by the author, e.g., of a page or a string.
+        /// </summary>
+        public static readonly IValueConverter CustomNameConverter = new IdentifierValueConverter(IdentParser.ParseCustomName);
+
+        /// <summary>
         /// Represents an identifier object that matches the production rules of a single transition property.
         /// http://dev.w3.org/csswg/css-transitions/#single-transition-property
         /// </summary>
@@ -211,6 +216,24 @@ namespace AngleSharp.Css
         /// Represents a (calculated) length object.
         /// </summary>
         public static readonly IValueConverter LengthConverter = Or(OnlyLengthConverter, CalcConverter);
+
+        /// <summary>
+        /// Represents a (calculated) length object that is not negative.
+        /// </summary>
+        public static readonly IValueConverter NonNegativeLengthConverter = Or(
+            FromParser(source => source.ParseLength() is { Value: >= 0.0 } length ? length : default(CssLengthValue?)),
+            CalcConverter);
+
+        /// <summary>
+        /// Represents the name of a page size, e.g. a4.
+        /// https://drafts.csswg.org/css-page-3/#typedef-page-size-page-size
+        /// </summary>
+        public static readonly IValueConverter PageSizeConverter = OneOf("a5", "a4", "a3", "b5", "b4", "jis-b5", "jis-b4", "letter", "legal", "ledger");
+
+        /// <summary>
+        /// Represents the orientation of a page size.
+        /// </summary>
+        public static readonly IValueConverter PageOrientationConverter = OneOf(CssKeywords.Portrait, CssKeywords.Landscape);
 
         /// <summary>
         /// Represents a (calculated) resolution object.
@@ -1875,6 +1898,20 @@ namespace AngleSharp.Css
         #endregion
 
         #region Helpers
+
+        private static IValueConverter OneOf(params String[] keywords) => new IdentifierValueConverter(source =>
+        {
+            var start = source.Index;
+            var ident = source.ParseNormalizedIdent();
+
+            if (ident is null || Array.IndexOf(keywords, ident) < 0)
+            {
+                source.BackTo(start);
+                return null;
+            }
+
+            return ident;
+        });
 
         private static IValueConverter FromParser<T>(Func<StringSource, T?> converter)
             where T : struct, ICssValue => new StructValueConverter<T>(converter);

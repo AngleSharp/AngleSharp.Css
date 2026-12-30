@@ -9,9 +9,13 @@ Released on tbd.
 - Fixed the margin boxes of `@page` being dropped
 - Fixed `@page` losing its selector and then applying to all pages
 - Fixed setting `CssText` of a rule keeping the previous declarations, having no effect for `@viewport`, and always throwing for a keyframe
+- Fixed `string-set` with `content()` being dropped, and changing the case of the names
 - Updated `ICssPageRule` to be an `ICssGroupingRule`
 - Added `CssRuleType.Margin`
 - Added support for `revert` and `revert-layer`
+- Added the `page` property
+- Added the `size` descriptor of `@page`, i.e., an invalid one is dropped even if unknown declarations are included
+- Added `string()` in `content`, e.g., for the margin boxes of `@page`
 
 # 1.6.2
 

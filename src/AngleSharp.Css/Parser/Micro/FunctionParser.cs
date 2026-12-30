@@ -164,7 +164,8 @@ namespace AngleSharp.Css.Parser
         {
             if (source.IsFunction(FunctionNames.Content))
             {
-                var name = source.ParseCustomIdent();
+                // without an argument it is the text
+                var name = source.Current == Symbols.RoundBracketClose ? CssKeywords.Text : source.ParseCustomIdent();
                 var f = source.SkipGetSkip();
 
                 if (name != null && f == Symbols.RoundBracketClose)
