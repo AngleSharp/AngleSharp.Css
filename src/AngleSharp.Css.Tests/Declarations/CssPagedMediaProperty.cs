@@ -117,9 +117,16 @@ namespace AngleSharp.Css.Tests.Declarations
         [TestCase("Chapter content(before)", "Chapter content(before)")]
         [TestCase("a content(), b \"x\" attr(title)", "a content(text), b \"x\" attr(title)")]
         [TestCase("none", "none")]
+        [TestCase("NONE", "none")]
         public void StringSetIsKept(string value, string expected)
         {
             Assert.AreEqual("h1 { string-set: " + expected + " }", Parse("h1 { string-set: " + value + " }"));
+        }
+
+        [Test]
+        public void StringSetWithNoneAsNameIsDropped()
+        {
+            Assert.AreEqual("h1 { }", Parse("h1 { string-set: none content() }"));
         }
 
         [TestCase("string(Chapter)", "string(Chapter)")]
