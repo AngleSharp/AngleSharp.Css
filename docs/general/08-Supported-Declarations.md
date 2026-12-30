@@ -295,7 +295,7 @@ This page documents declaration/property support in AngleSharp.Css based on the 
 
 - Primary specs: CSS2 Tables, CSS Fragmentation, CSS Multi-column Layout.
 - Potential limitations: Validation depth follows the registered converter; unsupported grammar branches are rejected or normalized by parser behavior.
-- Implemented declarations (20):
+- Implemented declarations (21):
 - `break-after`
 - `break-before`
 - `break-inside`
@@ -311,6 +311,7 @@ This page documents declaration/property support in AngleSharp.Css based on the 
 - `columns`
 - `empty-cells`
 - `orphans`
+- `page`
 - `page-break-after`
 - `page-break-before`
 - `page-break-inside`

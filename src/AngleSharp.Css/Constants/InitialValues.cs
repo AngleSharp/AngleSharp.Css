@@ -30,6 +30,8 @@ namespace AngleSharp.Css
         public static readonly ICssValue FootnotePolicyDecl = new CssConstantValue<FootnotePolicy>(CssKeywords.Auto, FootnotePolicy.Auto);
         public static readonly ICssValue FootnoteDisplayDecl = new CssConstantValue<FootnoteDisplay>(CssKeywords.Block, FootnoteDisplay.Block);
         public static readonly ICssValue RunningDecl = new CssIdentifierValue(CssKeywords.None);
+        public static readonly ICssValue PageDecl = new CssIdentifierValue(CssKeywords.Auto);
+        public static readonly ICssValue PageSizeDecl = new CssIdentifierValue(CssKeywords.Auto);
         public static readonly ICssValue StringSetDecl = new CssConstantValue<Object>(CssKeywords.None, null);
         public static readonly ICssValue FontStyleDecl = new CssConstantValue<FontStyle>(CssKeywords.Normal, FontStyle.Normal);
         public static readonly ICssValue FontVariantDecl = new CssConstantValue<FontVariant>(CssKeywords.Normal, FontVariant.Normal);

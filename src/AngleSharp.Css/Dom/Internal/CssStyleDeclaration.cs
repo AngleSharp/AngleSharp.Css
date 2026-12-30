@@ -2,6 +2,7 @@
 namespace AngleSharp.Css.Dom
 {
     using AngleSharp.Css;
+    using AngleSharp.Css.Declarations;
     using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using AngleSharp.Text;
@@ -217,7 +218,8 @@ namespace AngleSharp.Css.Dom
                 if (!String.IsNullOrEmpty(value))
                 {
                     var parser = _context.GetService<ICssParser>();
-                    var decl = parser?.ParseDeclaration(value);
+                    // the rule decides which declarations are known
+                    var decl = parser is CssParser own ? own.ParseDeclaration(value, _parent) : parser?.ParseDeclaration(value);
 
                     if (decl != null)
                     {
@@ -551,7 +553,7 @@ namespace AngleSharp.Css.Dom
                     // reading the old one only costs a lookup. For a shorthand that
                     // lookup is not even a lookup - it rebuilds the shorthand from its
                     // longhands just to throw the result away.
-                    var property = _context.CreateProperty(propertyName);
+                    var property = CreateProperty(propertyName);
 
                     if (property is not null)
                     {
@@ -1135,6 +1137,17 @@ namespace AngleSharp.Css.Dom
             }
 
             return _inherited is not null && MayInherit(name) ? Snapshot.Inherit(_inherited, _forced, name) : null;
+        }
+
+        private CssProperty CreateProperty(String name)
+        {
+            if (_parent is ICssPageRule && name.Isi(PageSizeDeclaration.Name) && _context.GetDeclarationInfo(name).Flags == PropertyFlags.Unknown)
+            {
+                var info = PageSizeDeclaration.Info;
+                return new CssProperty(info.Name, info.Converter, info.Flags);
+            }
+
+            return _context.CreateProperty(name);
         }
 
         private void SetProperty(ICssProperty property)

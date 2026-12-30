@@ -52,6 +52,14 @@ namespace AngleSharp.Css.Declarations
                 { CssKeywords.NoCloseQuote, new NoCloseQuoteContentMode() },
             };
 
+            private static readonly HashSet<String> StringPositions = new(StringComparer.Ordinal)
+            {
+                CssKeywords.First,
+                CssKeywords.Start,
+                CssKeywords.Last,
+                CssKeywords.FirstExcept,
+            };
+
             public ICssValue Convert(StringSource source)
             {
                 var modes = default(ICssValue[]);
@@ -106,6 +114,15 @@ namespace AngleSharp.Css.Declarations
                             continue;
                         }
 
+                        var n = ParseNamedString(source);
+
+                        if (n != null)
+                        {
+                            ms.Add(n);
+                            source.SkipSpacesAndComments();
+                            continue;
+                        }
+
                         var m = source.ParseStatic(ContentModes);
 
                         if (m.HasValue)
@@ -128,6 +145,42 @@ namespace AngleSharp.Css.Declarations
                 }
 
                 return null;
+            }
+
+            /// <summary>
+            /// Parses string(name) or string(name, position), see CSS Generated Content for Paged Media.
+            /// </summary>
+            private static StringContentMode ParseNamedString(StringSource source)
+            {
+                var start = source.Index;
+
+                if (!source.IsFunction(FunctionNames.String))
+                {
+                    return null;
+                }
+
+                var name = source.ParseCustomName();
+                var position = default(String);
+                var f = source.SkipGetSkip();
+
+                if (f == Symbols.Comma)
+                {
+                    position = source.ParseNormalizedIdent();
+                    f = source.SkipGetSkip();
+
+                    if (position is null || !StringPositions.Contains(position))
+                    {
+                        name = null;
+                    }
+                }
+
+                if (name is null || f != Symbols.RoundBracketClose)
+                {
+                    source.BackTo(start);
+                    return null;
+                }
+
+                return new StringContentMode(name, position);
             }
 
             internal sealed class ContentValue : ICssValue, IEquatable<ContentValue>
@@ -307,6 +360,30 @@ namespace AngleSharp.Css.Declarations
 
                     return false;
                 }
+            }
+
+            /// <summary>
+            /// The value of a named string (see string-set) on the page, which only the
+            /// layout of the pages knows.
+            /// </summary>
+            private sealed class StringContentMode : ContentMode
+            {
+                private readonly String _name;
+                private readonly String _position;
+
+                public StringContentMode(String name, String position)
+                {
+                    _name = name;
+                    _position = position;
+                }
+
+                public override String GetCssText() =>
+                    FunctionNames.String.CssFunction(_position is null ? _name : String.Concat(_name, ", ", _position));
+
+                public override String Stringify(IElement element) => String.Empty;
+
+                public override Boolean Equals(ICssValue other) =>
+                    other is StringContentMode o && _name.Is(o._name) && _position.Is(o._position);
             }
 
             /// <summary>
