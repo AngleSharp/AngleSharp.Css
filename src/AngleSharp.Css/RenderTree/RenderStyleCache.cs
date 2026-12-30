@@ -342,6 +342,12 @@ namespace AngleSharp.Css.RenderTree
                 return false;
             }
 
+            // may declare something else in the writing mode and direction of the parent
+            if (old.FlowRollback is not null || now.FlowRollback is not null)
+            {
+                return false;
+            }
+
             using var currents = now.GetLocalDeclarations().GetEnumerator();
 
             foreach (var declaration in old.GetLocalDeclarations())
@@ -368,7 +374,7 @@ namespace AngleSharp.Css.RenderTree
 
             var declarations = explicitStyle as CssStyleDeclaration;
 
-            if (parent.Names is null || declarations is null)
+            if (parent.Names is null || declarations is null || declarations.FlowRollback is not null)
             {
                 return ParentEffect.Computed;
             }

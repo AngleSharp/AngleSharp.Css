@@ -1,6 +1,7 @@
 #nullable disable
 namespace AngleSharp.Css.Declarations
 {
+    using AngleSharp.Css.Converters;
     using AngleSharp.Css.Dom;
     using System;
     using static ValueConverters;
@@ -9,7 +10,7 @@ namespace AngleSharp.Css.Declarations
     {
         public static String Name = PropertyNames.Order;
 
-        public static IValueConverter Converter = Or(IntegerConverter, AssignInitial(InitialValues.OrderDecl));
+        public static IValueConverter Converter = Or(IntegerConverter, new StandardValueConverter(InitialValues.OrderDecl, isWholeValue: true));
 
         public static ICssValue InitialValue = null;
 

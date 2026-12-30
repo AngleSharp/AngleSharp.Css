@@ -24,7 +24,7 @@ namespace AngleSharp.Css
         public DeclarationInfo(String name, IValueConverter converter, PropertyFlags flags = PropertyFlags.None, ICssValue? initialValue = null, String[]? shorthands = null, String[]? longhands = null)
         {
             Name = name;
-            Converter = initialValue is not null || longhands?.Length > 0 ? Or(AssignInitial(initialValue), converter) : converter;
+            Converter = initialValue is not null || longhands?.Length > 0 ? Or(new StandardValueConverter(initialValue, isWholeValue: true), converter) : converter;
 
             if (converter is BoxRelativeValueConverter && Converter != converter)
             {
