@@ -40,6 +40,16 @@ namespace AngleSharp.Css.Parser
         }
 
         /// <summary>
+        /// Parses a name given by the author, i.e., a custom identifier that is no CSS-wide
+        /// keyword. The case is kept, and what needs to be is escaped.
+        /// </summary>
+        internal static String ParseCustomName(this StringSource source)
+        {
+            var name = source.ParseCustomIdent();
+            return name is null || CssPropertySyntax.IsCssWideKeyword(name) ? null : CssHelpers.Escape(name);
+        }
+
+        /// <summary>
         /// Parses a CSS identifier value.
         /// </summary>
         public static String ParseIdent(this StringSource source)

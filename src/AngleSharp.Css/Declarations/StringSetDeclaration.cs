@@ -10,8 +10,8 @@ namespace AngleSharp.Css.Declarations
         public static String Name = PropertyNames.StringSet;
 
         public static IValueConverter Converter = Or(
-            WithOrder(IdentifierConverter, ContentListConverter).FromList(),
-            None);
+            None,
+            WithOrder(CustomNameConverter, ContentListConverter).FromList());
 
         public static ICssValue InitialValue = InitialValues.StringSetDecl;
 
