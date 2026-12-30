@@ -338,6 +338,11 @@ namespace AngleSharp.Css
         public static readonly String Content = "content";
 
         /// <summary>
+        /// The string function.
+        /// </summary>
+        public static readonly String String = "string";
+
+        /// <summary>
         /// The running function.
         /// </summary>
         public static readonly String Running = "running";

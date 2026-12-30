@@ -3176,6 +3176,26 @@ namespace AngleSharp.Css.Dom
             style.SetProperty(PropertyNames.PaddingTop, value);
 
         /// <summary>
+        /// Gets the value of the page style property.
+        /// </summary>
+        /// <param name="style">The style declaration to query.</param>
+        /// <returns>The value.</returns>
+        [DomName("page")]
+        [DomAccessor(Accessors.Getter)]
+        public static String GetPage(this ICssStyleDeclaration style) =>
+            style.GetPropertyValue(PropertyNames.Page);
+
+        /// <summary>
+        /// Sets the value of the page style property.
+        /// </summary>
+        /// <param name="style">The style declaration to modify.</param>
+        /// <param name="value">The value to use.</param>
+        [DomName("page")]
+        [DomAccessor(Accessors.Setter)]
+        public static void SetPage(this ICssStyleDeclaration style, String value) =>
+            style.SetProperty(PropertyNames.Page, value);
+
+        /// <summary>
         /// Gets a value indicating whether a page break occurs after
         /// the object.
         /// </summary>

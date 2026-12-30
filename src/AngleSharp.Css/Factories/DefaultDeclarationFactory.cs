@@ -61,6 +61,13 @@ namespace AngleSharp.Css
                     flags: RunningDeclaration.Flags)
             },
             {
+                PageDeclaration.Name, new DeclarationInfo(
+                    name: PageDeclaration.Name,
+                    converter: PageDeclaration.Converter,
+                    initialValue: PageDeclaration.InitialValue,
+                    flags: PageDeclaration.Flags)
+            },
+            {
                 StringSetDeclaration.Name, new DeclarationInfo(
                     name: StringSetDeclaration.Name,
                     converter: StringSetDeclaration.Converter,

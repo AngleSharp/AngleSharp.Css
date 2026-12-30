@@ -1598,6 +1598,16 @@ namespace AngleSharp.Css
         public static readonly String Padding = "padding";
 
         /// <summary>
+        /// The page declaration.
+        /// </summary>
+        public static readonly String Page = "page";
+
+        /// <summary>
+        /// The size descriptor of the @page rule.
+        /// </summary>
+        public static readonly String Size = "size";
+
+        /// <summary>
         /// The page-break-after declaration.
         /// </summary>
         public static readonly String PageBreakAfter = "page-break-after";
