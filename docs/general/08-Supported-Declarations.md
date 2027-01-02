@@ -11,7 +11,7 @@ This page documents declaration/property support in AngleSharp.Css based on the 
 - A declaration is considered supported if a declaration class exists and is registered in the default declaration factory.
 - The parser can optionally keep unknown declarations (`CssParserOptions.IsIncludingUnknownDeclarations = true`), but they are treated as generic unknown properties.
 - Support means parsing and round-tripping in the CSSOM; semantic browser behavior (layout/painting) is outside scope.
-- Total implemented declaration names: 412.
+- Total implemented declaration names: 413.
 
 ## By CSS Area / Spec
 
@@ -514,7 +514,8 @@ This page documents declaration/property support in AngleSharp.Css based on the 
 
 - Primary specs: Legacy / draft / vendor-oriented extensions.
 - Potential limitations: Validation depth follows the registered converter; unsupported grammar branches are rejected or normalized by parser behavior.
-- Implemented declarations (20):
+- Implemented declarations (21):
+- `all`
 - `fill`
 - `grid`
 - `image-orientation`

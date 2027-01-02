@@ -1335,6 +1335,24 @@ namespace AngleSharp.Css.Dom
             return -1;
         }
 
+        /// <summary>
+        /// Adds the `all` after the declarations it does not replace, i.e., the ones it does not
+        /// stand for, and the important ones.
+        /// </summary>
+        private void SetAll(ICssProperty property)
+        {
+            if (!property.IsImportant && GetDeclaration(property.Name) is { IsImportant: true })
+            {
+                return;
+            }
+
+            EnsureWritable();
+            Adopt(property);
+            _declarations.RemoveAll(m => AllDeclaration.Covers(m.Name, _context) && (property.IsImportant || !m.IsImportant));
+            _declarations.Add(property);
+            RebuildIndex();
+        }
+
         private void SetLonghand(ICssProperty property)
         {
             EnsureWritable();
@@ -1364,6 +1382,12 @@ namespace AngleSharp.Css.Dom
 
         private void SetShorthand(ICssProperty shorthand)
         {
+            if (shorthand.Name.Is(AllDeclaration.Name))
+            {
+                SetAll(shorthand);
+                return;
+            }
+
             if ((_context.GetDeclarationInfo(shorthand.Name).Flags & PropertyFlags.PreserveShorthand) == PropertyFlags.PreserveShorthand)
             {
                 SetLonghand(shorthand);
