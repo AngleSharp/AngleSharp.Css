@@ -13,6 +13,7 @@ Released on tbd.
 - Updated `ICssPageRule` to be an `ICssGroupingRule`
 - Added `CssRuleType.Margin`
 - Added support for `revert` and `revert-layer`
+- Added the `all` property
 - Added the `page` property
 - Added the `size` descriptor of `@page`, i.e., an invalid one is dropped even if unknown declarations are included
 - Added `string()` in `content`, e.g., for the margin boxes of `@page`

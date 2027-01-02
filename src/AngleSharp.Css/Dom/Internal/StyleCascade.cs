@@ -1,7 +1,9 @@
 namespace AngleSharp.Css.Dom
 {
+    using AngleSharp.Css.Declarations;
     using AngleSharp.Css.Values;
     using AngleSharp.Dom;
+    using AngleSharp.Text;
     using System;
     using System.Collections.Generic;
     using System.Linq;
@@ -69,8 +71,11 @@ namespace AngleSharp.Css.Dom
 
         private void Apply(CssStyleDeclaration target, IBrowsingContext context, LogicalProperties.Flow? knownFlow)
         {
+            var hasAll = false;
+
             foreach (var step in _steps)
             {
+                hasAll = hasAll || step.Style is not CssStyleDeclaration { HasAll: false };
                 target.SetDeclarations(step.OnlyImportant ? step.Style.Where(m => m.IsImportant) : step.Style);
             }
 
@@ -80,7 +85,21 @@ namespace AngleSharp.Css.Dom
             {
                 if (declaration.RawValue is CssRevertValue)
                 {
-                    (rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal))[declaration.Name] = new Rollback(declaration);
+                    (rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal))[declaration.Name] = new Rollback(declaration.Name);
+                }
+            }
+
+            if (hasAll && target.GetDeclaration(AllDeclaration.Name) is not null)
+            {
+                // it may win over any of the declarations it stands for
+                rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal);
+
+                foreach (var declaration in target.Declarations)
+                {
+                    if (AllDeclaration.Covers(declaration.Name, context))
+                    {
+                        rollbacks[declaration.Name] = new Rollback(declaration.Name);
+                    }
                 }
             }
 
@@ -93,7 +112,9 @@ namespace AngleSharp.Css.Dom
         /// <summary>
         /// Replaces the keywords by the declarations that win without the ones of the origin or
         /// the layer that is reverted. These may be keywords as well, so the declarations are
-        /// walked once from the last to the first, leaving out what is reverted by then.
+        /// walked once from the last to the first, leaving out what is reverted by then. On the
+        /// way an `all` is a declaration of every property it stands for; the search under its own
+        /// name is the one for the properties that are not declared otherwise.
         /// </summary>
         private void RollBack(CssStyleDeclaration target, Dictionary<String, Rollback> rollbacks, IBrowsingContext context, LogicalProperties.Flow? knownFlow)
         {
@@ -109,8 +130,9 @@ namespace AngleSharp.Css.Dom
                 {
                     hasLogical = true;
 
-                    if (rollbacks.TryGetValue(declaration.Name, out var rollback) || rollbacks.TryGetValue(physical, out rollback))
+                    if (rollbacks.ContainsKey(declaration.Name) || rollbacks.ContainsKey(physical))
                     {
+                        var rollback = new Rollback(physical);
                         rollbacks[declaration.Name] = rollback;
                         rollbacks[physical] = rollback;
                         removed.Add(declaration.Name);
@@ -133,14 +155,28 @@ namespace AngleSharp.Css.Dom
             }
 
             var pending = new HashSet<Rollback>(rollbacks.Values);
+            // apart from the others, as there may be thousands of custom properties
+            var covered = new HashSet<Rollback>(pending.Where(m => AllDeclaration.Covers(m.Name, context)));
+            // the layers an `all` reverts, which are the same for all these properties
+            var revertedByAll = new HashSet<Layer>();
             Walk(important: true);
             Walk(important: false);
 
             var results = new List<ICssProperty>();
 
+            if (rollbacks.TryGetValue(AllDeclaration.Name, out var others))
+            {
+                removed.Add(AllDeclaration.Name);
+                AddOthers(others);
+            }
+
             foreach (var rollback in new HashSet<Rollback>(rollbacks.Values))
             {
-                if (rollback.GetResult(context) is { } result)
+                if (rollback == others)
+                {
+                    continue;
+                }
+                else if (rollback.GetResult(context) is { } result)
                 {
                     results.Add(result);
                 }
@@ -155,6 +191,22 @@ namespace AngleSharp.Css.Dom
             foreach (var result in results)
             {
                 target.ReplaceDeclaration(result);
+            }
+
+            // without a declaration a property is unset already
+            void AddOthers(Rollback all)
+            {
+                if (all.Winner?.RawValue is CssInitialValue or CssInheritValue)
+                {
+                    foreach (var name in AllDeclaration.GetNames(inherited: all.Winner.RawValue is CssInitialValue))
+                    {
+                        // a longhand would win over `overflow`, which is kept as a shorthand
+                        if (!rollbacks.ContainsKey(name) && !context.GetDeclarationInfo(name).Shorthands.Any(rollbacks.ContainsKey))
+                        {
+                            results.Add(CreateKeyword(context, name, all.Winner.Value, all.IsImportant));
+                        }
+                    }
+                }
             }
 
             void Walk(Boolean important)
@@ -179,6 +231,21 @@ namespace AngleSharp.Css.Dom
                             continue;
                         }
 
+                        if (declaration.Name.Is(AllDeclaration.Name))
+                        {
+                            if (!revertedByAll.Contains(step.Layer))
+                            {
+                                covered.RemoveWhere(m => m.Visit(step.Layer, declaration) && pending.Remove(m));
+
+                                if (ReferenceEquals(declaration.RawValue, CssRevertValue.Layer))
+                                {
+                                    revertedByAll.Add(step.Layer);
+                                }
+                            }
+
+                            continue;
+                        }
+
                         Visit(step, declaration.Name, declaration);
 
                         // `overflow` is kept as a shorthand
@@ -198,29 +265,49 @@ namespace AngleSharp.Css.Dom
 
             void Visit(Step step, String name, ICssProperty declaration)
             {
-                if (rollbacks.TryGetValue(name, out var rollback) && pending.Contains(rollback) && rollback.Visit(step.Layer, declaration))
+                if (rollbacks.TryGetValue(name, out var rollback) && pending.Contains(rollback) &&
+                    !(revertedByAll.Contains(step.Layer) && covered.Contains(rollback)) && rollback.Visit(step.Layer, declaration))
                 {
                     pending.Remove(rollback);
+                    covered.Remove(rollback);
                 }
             }
         }
 
+        private static ICssProperty CreateKeyword(IBrowsingContext context, String name, String keyword, Boolean important)
+        {
+            var property = context.CreateProperty(name);
+            property.InitValue(keyword);
+            property.InitImportant(important);
+            return property;
+        }
+
         /// <summary>
-        /// The search for the declaration that replaces a keyword.
+        /// The search for the declaration of a property that wins once the keywords are replaced.
         /// </summary>
         private sealed class Rollback
         {
-            private readonly ICssProperty _keyword;
             private readonly HashSet<Layer> _layers = new();
             private Boolean _isAuthorReverted;
-            private ICssProperty? _winner;
+            private Boolean _isVisited;
 
-            public Rollback(ICssProperty keyword)
+            public Rollback(String name)
             {
-                _keyword = keyword;
+                Name = name;
             }
 
-            public String Name => _keyword.Name;
+            public String Name { get; }
+
+            /// <summary>
+            /// Gets the declaration found, if any, which may be an `all`.
+            /// </summary>
+            public ICssProperty? Winner { get; private set; }
+
+            /// <summary>
+            /// Gets the priority of the declaration that won at first. It is kept if that is a
+            /// keyword which is replaced, e.g., for the animated values.
+            /// </summary>
+            public Boolean IsImportant { get; private set; }
 
             /// <summary>
             /// Looks at the next declaration, from the last to the first in the cascade.
@@ -228,18 +315,29 @@ namespace AngleSharp.Css.Dom
             /// <returns>True if the search is over.</returns>
             public Boolean Visit(Layer layer, ICssProperty declaration)
             {
+                if (!_isVisited)
+                {
+                    _isVisited = true;
+                    IsImportant = declaration.IsImportant;
+                }
+
                 if ((_isAuthorReverted && !layer.IsDefault) || _layers.Contains(layer))
                 {
                     return false;
                 }
                 else if (declaration.RawValue is not CssRevertValue keyword)
                 {
-                    _winner = declaration;
+                    Winner = declaration;
                     return true;
                 }
                 else if (ReferenceEquals(keyword, CssRevertValue.Layer))
                 {
-                    _layers.Add(layer);
+                    // the ones an `all` reverts are kept once for all properties
+                    if (!declaration.Name.Is(AllDeclaration.Name))
+                    {
+                        _layers.Add(layer);
+                    }
+
                     return false;
                 }
 
@@ -253,23 +351,18 @@ namespace AngleSharp.Css.Dom
             /// </summary>
             public ICssProperty? GetResult(IBrowsingContext context)
             {
-                if (_winner is null)
+                if (Winner is null)
                 {
-                    if (Name.StartsWith("--", StringComparison.Ordinal))
-                    {
-                        return null;
-                    }
-
                     // a longhand of `overflow`, which may still be declared, has to win over it
-                    var unset = context.CreateProperty(_keyword.Name);
-                    unset.InitValue(CssKeywords.Unset);
-                    unset.InitImportant(_keyword.IsImportant);
-                    return unset;
+                    return Name.StartsWith("--", StringComparison.Ordinal) ? null : CreateKeyword(context, Name, CssKeywords.Unset, IsImportant);
+                }
+                else if (Winner.Name.Is(AllDeclaration.Name))
+                {
+                    return CreateKeyword(context, Name, Winner.Value, IsImportant);
                 }
 
-                // the priority stays the one of the keyword, e.g., for the animated values
-                return _winner.IsImportant == _keyword.IsImportant || _winner is not CssProperty property ? _winner :
-                    new CssProperty(property.Name, property.Converter, property.Flags, property.RawValue, _keyword.IsImportant);
+                return Winner.IsImportant == IsImportant || Winner is not CssProperty property ? Winner :
+                    new CssProperty(property.Name, property.Converter, property.Flags, property.RawValue, IsImportant);
             }
         }
 
