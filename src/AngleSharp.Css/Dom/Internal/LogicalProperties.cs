@@ -26,6 +26,11 @@ namespace AngleSharp.Css.Dom
         };
 
         /// <summary>
+        /// Checks if the property with the given name stands for a physical one.
+        /// </summary>
+        public static Boolean IsLogical(String name) => Sides.ContainsKey(name) || Sizes.ContainsKey(name);
+
+        /// <summary>
         /// Applies the logical properties of the given (cascaded) declarations, which are in
         /// cascade order, to their physical counterparts.
         /// </summary>
