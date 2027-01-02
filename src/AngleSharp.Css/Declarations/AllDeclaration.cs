@@ -22,7 +22,7 @@ namespace AngleSharp.Css.Declarations
 
         public static ICssValue InitialValue = null;
 
-        public static PropertyFlags Flags = PropertyFlags.None;
+        public static PropertyFlags Flags = PropertyFlags.Shorthand;
 
         /// <summary>
         /// Gets the names of the properties that need a declaration to not have the value of the

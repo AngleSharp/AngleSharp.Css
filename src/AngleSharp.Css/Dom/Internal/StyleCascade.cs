@@ -71,25 +71,25 @@ namespace AngleSharp.Css.Dom
 
         private void Apply(CssStyleDeclaration target, IBrowsingContext context, LogicalProperties.Flow? knownFlow)
         {
+            var hasAll = false;
+
             foreach (var step in _steps)
             {
+                hasAll = hasAll || step.Style is not CssStyleDeclaration { HasAll: false };
                 target.SetDeclarations(step.OnlyImportant ? step.Style.Where(m => m.IsImportant) : step.Style);
             }
 
             Dictionary<String, Rollback>? rollbacks = null;
-            var hasAll = false;
 
             foreach (var declaration in target.Declarations)
             {
-                hasAll = hasAll || declaration.Name.Is(AllDeclaration.Name);
-
                 if (declaration.RawValue is CssRevertValue)
                 {
                     (rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal))[declaration.Name] = new Rollback(declaration.Name);
                 }
             }
 
-            if (hasAll)
+            if (hasAll && target.GetDeclaration(AllDeclaration.Name) is not null)
             {
                 // it may win over any of the declarations it stands for
                 rollbacks ??= new Dictionary<String, Rollback>(StringComparer.Ordinal);

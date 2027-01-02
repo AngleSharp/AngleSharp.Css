@@ -177,6 +177,11 @@ namespace AngleSharp.Css.Dom
         /// </summary>
         internal IBrowsingContext Context => _context;
 
+        /// <summary>
+        /// Gets if there may be an `all` among the declarations.
+        /// </summary>
+        internal Boolean HasAll => _hasAll;
+
         #endregion
 
         #region Methods
@@ -247,7 +252,7 @@ namespace AngleSharp.Css.Dom
                     if (decl != null)
                     {
                         _declarations.AddRange(decl);
-                        _hasAll = _declarations.Any(m => m.Name.Is(AllDeclaration.Name));
+                        _hasAll = decl is not CssStyleDeclaration { _hasAll: false };
                         RebuildIndex();
 
                         foreach (var property in _declarations)
@@ -267,7 +272,7 @@ namespace AngleSharp.Css.Dom
         {
             Update(String.Empty);
             SetDeclarations(decls);
-            _hasAll = _declarations.Any(m => m.Name.Is(AllDeclaration.Name));
+            _hasAll = decls is not CssStyleDeclaration { _hasAll: false };
             RaiseChanged();
         }
 
@@ -1201,10 +1206,6 @@ namespace AngleSharp.Css.Dom
             {
                 SetShorthand(property);
             }
-            else if (property.Name.Is(AllDeclaration.Name))
-            {
-                SetAll(property);
-            }
             else
             {
                 SetLonghand(property);
@@ -1418,6 +1419,12 @@ namespace AngleSharp.Css.Dom
 
         private void SetShorthand(ICssProperty shorthand)
         {
+            if (shorthand.Name.Is(AllDeclaration.Name))
+            {
+                SetAll(shorthand);
+                return;
+            }
+
             if ((_context.GetDeclarationInfo(shorthand.Name).Flags & PropertyFlags.PreserveShorthand) == PropertyFlags.PreserveShorthand)
             {
                 SetLonghand(shorthand);
