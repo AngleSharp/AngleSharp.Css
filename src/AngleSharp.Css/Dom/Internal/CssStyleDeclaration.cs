@@ -711,6 +711,26 @@ namespace AngleSharp.Css.Dom
         }
 
         /// <summary>
+        /// Gets or sets how to roll back the cascade for another writing mode or direction, if
+        /// this is the explicit style of an element that depends on them.
+        /// </summary>
+        internal FlowRollback FlowRollback { get; set; }
+
+        /// <summary>
+        /// Removes the own declarations with exactly the given names.
+        /// </summary>
+        internal void RemoveDeclarations(HashSet<String> names)
+        {
+            if (names.Count > 0)
+            {
+                OnModified(raisesChanged: false);
+                EnsureWritable();
+                _declarations.RemoveAll(m => names.Contains(m.Name));
+                RebuildIndex();
+            }
+        }
+
+        /// <summary>
         /// Gets the declarations that are not just inherited from the parent, i.e., the
         /// own ones and the ones that explicitly inherit (e.g., "color: inherit").
         /// </summary>

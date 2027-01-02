@@ -84,7 +84,9 @@ namespace AngleSharp.Css.Dom
                 }
             }
 
-            SetValue(_converter.Convert(value));
+            // the value of a custom property is not parsed
+            var revert = _name.StartsWith("--", StringComparison.Ordinal) ? CssRevertValue.From(value?.Trim()) : null;
+            SetValue(revert ?? _converter.Convert(value));
         }
 
         public Boolean HasValue => _value != null;

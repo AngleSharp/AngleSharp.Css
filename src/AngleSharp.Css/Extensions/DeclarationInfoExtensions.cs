@@ -18,6 +18,7 @@ namespace AngleSharp.Css
             var unset = true;
             var child = true;
             var inherit = true;
+            var revert = true;
 
             foreach (var longhand in longhands)
             {
@@ -25,6 +26,7 @@ namespace AngleSharp.Css
                 unset = unset && longhand is CssUnsetValue;
                 child = child && longhand is CssChildValue;
                 inherit = inherit && longhand is CssInheritValue;
+                revert = revert && longhand is CssRevertValue && ReferenceEquals(longhand, longhands[0]);
             }
 
             if (initial)
@@ -38,6 +40,10 @@ namespace AngleSharp.Css
             else if (inherit)
             {
                 return CssInheritValue.Instance;
+            }
+            else if (revert)
+            {
+                return longhands[0];
             }
             else if (child)
             {
@@ -68,7 +74,7 @@ namespace AngleSharp.Css
                     .OfType<ICssValue>()
                     .ToArray();
             }
-            else if (value is CssInheritValue)
+            else if (value is CssInheritValue or CssRevertValue)
             {
                 return Enumerable
                     .Repeat(value, longhands.Length)

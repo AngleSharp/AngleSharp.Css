@@ -12,6 +12,7 @@ Released on tbd.
 - Fixed `string-set` with `content()` being dropped, and changing the case of the names
 - Updated `ICssPageRule` to be an `ICssGroupingRule`
 - Added `CssRuleType.Margin`
+- Added support for `revert` and `revert-layer`
 - Added the `page` property
 - Added the `size` descriptor of `@page`, i.e., an invalid one is dropped even if unknown declarations are included
 - Added `string()` in `content`, e.g., for the margin boxes of `@page`
