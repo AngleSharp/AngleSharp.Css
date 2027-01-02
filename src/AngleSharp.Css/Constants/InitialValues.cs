@@ -32,6 +32,9 @@ namespace AngleSharp.Css
         public static readonly ICssValue RunningDecl = new CssIdentifierValue(CssKeywords.None);
         public static readonly ICssValue PageDecl = new CssIdentifierValue(CssKeywords.Auto);
         public static readonly ICssValue PageSizeDecl = new CssIdentifierValue(CssKeywords.Auto);
+        public static readonly ICssValue PageMarksDecl = new CssIdentifierValue(CssKeywords.None);
+        public static readonly ICssValue PageBleedDecl = new CssIdentifierValue(CssKeywords.Auto);
+        public static readonly ICssValue PageOrientationDecl = new CssIdentifierValue(CssKeywords.Upright);
         public static readonly ICssValue StringSetDecl = new CssConstantValue<Object>(CssKeywords.None, null);
         public static readonly ICssValue FontStyleDecl = new CssConstantValue<FontStyle>(CssKeywords.Normal, FontStyle.Normal);
         public static readonly ICssValue FontVariantDecl = new CssConstantValue<FontVariant>(CssKeywords.Normal, FontVariant.Normal);

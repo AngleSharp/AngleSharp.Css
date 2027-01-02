@@ -343,6 +343,31 @@ namespace AngleSharp.Css
         public static readonly String String = "string";
 
         /// <summary>
+        /// The element function.
+        /// </summary>
+        public static readonly String Element = "element";
+
+        /// <summary>
+        /// The leader function.
+        /// </summary>
+        public static readonly String Leader = "leader";
+
+        /// <summary>
+        /// The target-counter function.
+        /// </summary>
+        public static readonly String TargetCounter = "target-counter";
+
+        /// <summary>
+        /// The target-counters function.
+        /// </summary>
+        public static readonly String TargetCounters = "target-counters";
+
+        /// <summary>
+        /// The target-text function.
+        /// </summary>
+        public static readonly String TargetText = "target-text";
+
+        /// <summary>
         /// The running function.
         /// </summary>
         public static readonly String Running = "running";

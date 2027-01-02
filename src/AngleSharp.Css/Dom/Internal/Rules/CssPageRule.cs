@@ -1,6 +1,7 @@
 #nullable disable
 namespace AngleSharp.Css.Dom
 {
+    using AngleSharp.Css.Declarations;
     using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using System;
@@ -71,6 +72,8 @@ namespace AngleSharp.Css.Dom
             _style.ReplaceDeclarations(newRule.Style);
             base.ReplaceWith(rule);
         }
+
+        internal override DeclarationInfo GetDescriptor(String name) => PageDescriptors.Get(name);
 
         protected override ICssRule ParseNestedRule(String ruleText) => ParseMarginRule(Parser, Owner, ruleText);
 

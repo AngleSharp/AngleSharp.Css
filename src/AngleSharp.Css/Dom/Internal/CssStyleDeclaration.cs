@@ -2,7 +2,6 @@
 namespace AngleSharp.Css.Dom
 {
     using AngleSharp.Css;
-    using AngleSharp.Css.Declarations;
     using AngleSharp.Css.Parser;
     using AngleSharp.Dom;
     using AngleSharp.Text;
@@ -1161,13 +1160,20 @@ namespace AngleSharp.Css.Dom
 
         private CssProperty CreateProperty(String name)
         {
-            if (_parent is ICssPageRule && name.Isi(PageSizeDeclaration.Name) && _context.GetDeclarationInfo(name).Flags == PropertyFlags.Unknown)
+            var info = _context.GetDeclarationInfo(name);
+
+            if (info.Flags == PropertyFlags.Unknown)
             {
-                var info = PageSizeDeclaration.Info;
-                return new CssProperty(info.Name, info.Converter, info.Flags);
+                // e.g. the descriptors of @page are only known in their rule
+                info = (_parent as CssRule)?.GetDescriptor(name) ?? info;
+
+                if (!_context.AllowsDeclaration(info))
+                {
+                    return null;
+                }
             }
 
-            return _context.CreateProperty(name);
+            return new CssProperty(name, info.Converter, info.Flags);
         }
 
         private void SetProperty(ICssProperty property)

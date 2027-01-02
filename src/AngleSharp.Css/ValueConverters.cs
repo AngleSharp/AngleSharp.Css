@@ -225,6 +225,11 @@ namespace AngleSharp.Css
             CalcConverter);
 
         /// <summary>
+        /// Represents a length object that is no percentage, or a calculation.
+        /// </summary>
+        public static readonly IValueConverter AbsoluteOrRelativeLengthConverter = Or(FromParser(source => source.ParseLength()), CalcConverter);
+
+        /// <summary>
         /// Represents the name of a page size, e.g. a4.
         /// https://drafts.csswg.org/css-page-3/#typedef-page-size-page-size
         /// </summary>
@@ -1899,7 +1904,7 @@ namespace AngleSharp.Css
 
         #region Helpers
 
-        private static IValueConverter OneOf(params String[] keywords) => new IdentifierValueConverter(source =>
+        internal static IValueConverter OneOf(params String[] keywords) => new IdentifierValueConverter(source =>
         {
             var start = source.Index;
             var ident = source.ParseNormalizedIdent();

@@ -1603,6 +1603,21 @@ namespace AngleSharp.Css
         public static readonly String Size = "size";
 
         /// <summary>
+        /// The marks descriptor of the @page rule.
+        /// </summary>
+        public static readonly String Marks = "marks";
+
+        /// <summary>
+        /// The bleed descriptor of the @page rule.
+        /// </summary>
+        public static readonly String Bleed = "bleed";
+
+        /// <summary>
+        /// The page-orientation descriptor of the @page rule.
+        /// </summary>
+        public static readonly String PageOrientation = "page-orientation";
+
+        /// <summary>
         /// The page-break-after declaration.
         /// </summary>
         public static readonly String PageBreakAfter = "page-break-after";

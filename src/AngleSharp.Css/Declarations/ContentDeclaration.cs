@@ -52,12 +52,26 @@ namespace AngleSharp.Css.Declarations
                 { CssKeywords.NoCloseQuote, new NoCloseQuoteContentMode() },
             };
 
-            private static readonly HashSet<String> StringPositions = new(StringComparer.Ordinal)
+            private static readonly Argument Name = source => source.ParseCustomName();
+            private static readonly Argument Text = source => source.ParseString()?.CssString();
+            // the one of several values assigned on the page
+            private static readonly Argument Position = OneOf(CssKeywords.First, CssKeywords.Start, CssKeywords.Last, CssKeywords.FirstExcept);
+
+            private static readonly Argument AttributeType = OneOf("url", "string");
+
+            private static readonly ContentFunction Element = new(FunctionNames.Element, 1, Name, Position);
+
+            /// <summary>
+            /// The functions whose text only the layout of the pages knows, see CSS Generated Content
+            /// (for Paged Media).
+            /// </summary>
+            private static readonly ContentFunction[] Functions =
             {
-                CssKeywords.First,
-                CssKeywords.Start,
-                CssKeywords.Last,
-                CssKeywords.FirstExcept,
+                new(FunctionNames.String, 1, Name, Position),
+                new(FunctionNames.TargetCounter, 2, ParseTarget, Name, Name),
+                new(FunctionNames.TargetCounters, 3, ParseTarget, Name, Text, Name),
+                new(FunctionNames.TargetText, 1, ParseTarget, OneOf(CssKeywords.Content, CssKeywords.Before, CssKeywords.After, CssKeywords.FirstLetter)),
+                new(FunctionNames.Leader, 1, source => Text(source) ?? OneOf(CssKeywords.Dotted, CssKeywords.Solid, CssKeywords.Space)(source)),
             };
 
             public ICssValue Convert(StringSource source)
@@ -71,6 +85,11 @@ namespace AngleSharp.Css.Declarations
                 else if (source.IsIdentifier(CssKeywords.None))
                 {
                     modes = new ICssValue[] { };
+                }
+                else if (Element.Parse(source) is { } running)
+                {
+                    // cannot be combined with other content
+                    modes = new ICssValue[] { running };
                 }
                 else
                 {
@@ -114,7 +133,7 @@ namespace AngleSharp.Css.Declarations
                             continue;
                         }
 
-                        var n = ParseNamedString(source);
+                        var n = ParseFunction(source);
 
                         if (n != null)
                         {
@@ -147,40 +166,124 @@ namespace AngleSharp.Css.Declarations
                 return null;
             }
 
-            /// <summary>
-            /// Parses string(name) or string(name, position), see CSS Generated Content for Paged Media.
-            /// </summary>
-            private static StringContentMode ParseNamedString(StringSource source)
+            private static FunctionContentMode ParseFunction(StringSource source)
             {
-                var start = source.Index;
-
-                if (!source.IsFunction(FunctionNames.String))
+                foreach (var function in Functions)
                 {
-                    return null;
-                }
-
-                var name = source.ParseCustomName();
-                var position = default(String);
-                var f = source.SkipGetSkip();
-
-                if (f == Symbols.Comma)
-                {
-                    position = source.ParseNormalizedIdent();
-                    f = source.SkipGetSkip();
-
-                    if (position is null || !StringPositions.Contains(position))
+                    if (function.Parse(source) is { } mode)
                     {
-                        name = null;
+                        return mode;
                     }
                 }
 
-                if (name is null || f != Symbols.RoundBracketClose)
+                return null;
+            }
+
+            /// <summary>
+            /// Parses the link to an element, i.e., a string, a url, or the attribute with one.
+            /// </summary>
+            private static String ParseTarget(StringSource source)
+            {
+                if (!source.IsFunction(FunctionNames.Attr))
                 {
+                    return Text(source) ?? source.ParseUri()?.CssText;
+                }
+
+                var text = source.ParseCustomName();
+                source.SkipSpacesAndComments();
+
+                if (AttributeType(source) is { } type)
+                {
+                    text = text is null ? null : String.Concat(text, " ", type);
+                }
+
+                var end = source.SkipGetSkip();
+
+                if (end == Symbols.Comma)
+                {
+                    // the fallback, or the type as in older drafts, e.g., attr(href, url)
+                    var last = Text(source) ?? AttributeType(source);
+                    text = text is null || last is null ? null : String.Concat(text, ", ", last);
+                    end = source.SkipGetSkip();
+                }
+
+                return text is not null && end == Symbols.RoundBracketClose ? FunctionNames.Attr.CssFunction(text) : null;
+            }
+
+            private static Argument OneOf(params String[] keywords) => source =>
+            {
+                var start = source.Index;
+                var ident = source.ParseNormalizedIdent();
+
+                if (ident is not null && Array.IndexOf(keywords, ident) >= 0)
+                {
+                    return ident;
+                }
+
+                source.BackTo(start);
+                return null;
+            };
+
+            /// <summary>
+            /// Parses an argument of a function to its CSS text, or null if it is invalid.
+            /// </summary>
+            private delegate String Argument(StringSource source);
+
+            /// <summary>
+            /// A function with arguments separated by commas, of which the last ones are optional.
+            /// </summary>
+            private sealed class ContentFunction
+            {
+                private readonly String _name;
+                private readonly Int32 _required;
+                private readonly Argument[] _arguments;
+
+                public ContentFunction(String name, Int32 required, params Argument[] arguments)
+                {
+                    _name = name;
+                    _required = required;
+                    _arguments = arguments;
+                }
+
+                /// <summary>
+                /// Parses the function, or gets null and leaves the source where it is.
+                /// </summary>
+                public FunctionContentMode Parse(StringSource source)
+                {
+                    var start = source.Index;
+
+                    if (!source.IsFunction(_name))
+                    {
+                        return null;
+                    }
+
+                    var values = new List<String>();
+
+                    foreach (var argument in _arguments)
+                    {
+                        var value = argument(source);
+
+                        if (value is null)
+                        {
+                            break;
+                        }
+
+                        values.Add(value);
+                        var end = source.SkipGetSkip();
+
+                        if (end == Symbols.RoundBracketClose && values.Count >= _required)
+                        {
+                            return new FunctionContentMode(_name.CssFunction(String.Join(", ", values)));
+                        }
+                        else if (end != Symbols.Comma)
+                        {
+                            break;
+                        }
+                    }
+
                     source.BackTo(start);
                     return null;
                 }
-
-                return new StringContentMode(name, position);
             }
 
             internal sealed class ContentValue : ICssValue, IEquatable<ContentValue>
@@ -363,27 +466,22 @@ namespace AngleSharp.Css.Declarations
             }
 
             /// <summary>
-            /// The value of a named string (see string-set) on the page, which only the
-            /// layout of the pages knows.
+            /// The text (or the element) of a function, which only the layout of the pages knows.
             /// </summary>
-            private sealed class StringContentMode : ContentMode
+            private sealed class FunctionContentMode : ContentMode
             {
-                private readonly String _name;
-                private readonly String _position;
+                private readonly String _text;
 
-                public StringContentMode(String name, String position)
+                public FunctionContentMode(String text)
                 {
-                    _name = name;
-                    _position = position;
+                    _text = text;
                 }
 
-                public override String GetCssText() =>
-                    FunctionNames.String.CssFunction(_position is null ? _name : String.Concat(_name, ", ", _position));
+                public override String GetCssText() => _text;
 
                 public override String Stringify(IElement element) => String.Empty;
 
-                public override Boolean Equals(ICssValue other) =>
-                    other is StringContentMode o && _name.Is(o._name) && _position.Is(o._position);
+                public override Boolean Equals(ICssValue other) => other is FunctionContentMode o && _text.Is(o._text);
             }
 
             /// <summary>

@@ -91,7 +91,7 @@ namespace AngleSharp.Css.Tests.Extensions
             "animation-timeline", "animation-range", "animation-range-start", "animation-range-end", "view-transition-name", "view-transition-class",
             // these are not properties of a style
             "src", "unicode-range", "font-display", "size-adjust", "ascent-override", "descent-override", "line-gap-override",
-            "min-zoom", "max-zoom", "user-zoom", "orientation", "size", "string-set", "running", "footnote-display", "footnote-policy",
+            "min-zoom", "max-zoom", "user-zoom", "orientation", "size", "marks", "bleed", "page-orientation", "string-set", "running", "footnote-display", "footnote-policy",
             "bookmark-level", "bookmark-label", "bookmark-state", "background-repeat-x", "background-repeat-y", "scrollbar-base-color",
         };
 

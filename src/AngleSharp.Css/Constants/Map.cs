@@ -430,6 +430,11 @@ namespace AngleSharp.Css
             { CssKeywords.Column, BreakMode.Column },
             { CssKeywords.AvoidPage, BreakMode.AvoidPage },
             { CssKeywords.AvoidColumn, BreakMode.AvoidColumn },
+            { CssKeywords.AvoidRegion, BreakMode.AvoidRegion },
+            { CssKeywords.Recto, BreakMode.Recto },
+            { CssKeywords.Verso, BreakMode.Verso },
+            { CssKeywords.Region, BreakMode.Region },
+            { CssKeywords.All, BreakMode.All },
         };
 
         /// <summary>

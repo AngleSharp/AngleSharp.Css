@@ -88,6 +88,11 @@ namespace AngleSharp.Css.Dom
 
         #region Methods
 
+        /// <summary>
+        /// Gets the descriptor that is only known in this rule, or null if there is none.
+        /// </summary>
+        internal virtual DeclarationInfo GetDescriptor(String name) => null;
+
         public void SetParent(ICssRule rule)
         {
             _parent = rule;
