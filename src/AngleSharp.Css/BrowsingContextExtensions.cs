@@ -127,7 +127,7 @@ namespace AngleSharp.Css
             return null;
         }
 
-        private static Boolean AllowsDeclaration(this IBrowsingContext context, DeclarationInfo info) =>
+        internal static Boolean AllowsDeclaration(this IBrowsingContext context, DeclarationInfo info) =>
             info.Flags != PropertyFlags.Unknown || context.IsAllowingUnknownDeclarations();
 
         internal static Boolean IsAllowingUnknownDeclarations(this IBrowsingContext context)
